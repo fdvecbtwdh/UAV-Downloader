@@ -33,6 +33,7 @@ HTML = r'''<!doctype html>
 <button type="button" id="speedTest" data-i18n="speedTest">Speed test</button>
 <span id="speedLatency" class="speed-latency" role="status" aria-live="polite"></span>
 </div>
+<p id="speedHint" class="speed-hint" hidden></p>
 </div>
 <div class="selection-bar" id="selectionBar">
 <span id="selectedCount" class="selected-count" aria-live="polite">0 selected</span>
@@ -319,6 +320,9 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .selected-count{font-weight:600;margin-right:auto;color:var(--text)}
 .status-line{min-height:1.2em;margin:0;font-size:.88rem;color:var(--muted)}
 .status-line:empty{display:none}
+.status-hint-text{display:block;margin-top:3px;font-size:.82rem;color:var(--muted);line-height:1.4}
+.dl-error-hint{margin:0;font-size:.78rem;color:var(--muted);line-height:1.4}
+.speed-hint{margin:0;font-size:.8rem;color:var(--muted)}
 .hint{font-size:.82rem;color:var(--muted);margin:0}
 .empty-hint{color:var(--muted);text-align:center;padding:28px 12px;border:1px dashed var(--border-strong);border-radius:var(--radius);margin:0}
 .video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
@@ -480,6 +484,15 @@ const I18N = {
     "exportComplete": "Queue exported", "pasteUnavailable": "Clipboard is unavailable.",
     "subtitleLocalNeedMode": "Enable a subtitle mode in Settings first.",
     "speedTest": "Speed test", "speedTesting": "Testing latency…", "speedTestFailed": "Speed test failed", "speedTestUnreachable": "unreachable",
+    "hintTimeout": "Timed out — try checking your proxy (e.g. Clash) or switching node, then retry.",
+    "hintProxy": "Connection failed or proxy unavailable — try checking that Clash/proxy is running, or switch node, then retry.",
+    "hintDns": "DNS lookup failed — try checking your network or switching node/DNS, then retry.",
+    "hintSsl": "TLS/certificate error — try checking the system clock or proxy certificate settings.",
+    "hintBlocked": "Request blocked — try switching node/mirror, or import a cf_clearance cookie in Settings.",
+    "hintServer": "Site server error — try again later or switch node.",
+    "hintUnreachable": "Site unreachable — try checking your proxy or node, then retry.",
+    "hintNetwork": "Network request failed — try checking your connection and proxy settings, then retry.",
+    "hintSpeedTest": "Speed test failed — try checking the proxy or node in Settings, then retry.",
     "libraryLabel": "Library", "librarySearchPlaceholder": "Search library…", "libraryRefresh": "Refresh", "libraryEmpty": "No downloaded videos yet.",
     "libraryLoading": "Loading library…", "libraryCoversWorking": "Downloading missing covers…",
     "librarySummary": "{n} video(s)", "libraryMissingCovers": "{n} missing cover(s)",
@@ -533,6 +546,15 @@ const I18N = {
     "exportComplete": "队列已导出", "pasteUnavailable": "剪贴板不可用。",
     "subtitleLocalNeedMode": "请先在设置中启用字幕模式。",
     "speedTest": "测速", "speedTesting": "测速中…", "speedTestFailed": "测速失败", "speedTestUnreachable": "不可达",
+    "hintTimeout": "连接超时，请尝试检查代理（如 Clash）或切换节点后重试。",
+    "hintProxy": "连接失败或代理不可用，请尝试确认 Clash/代理正在运行，或切换节点后重试。",
+    "hintDns": "域名解析失败，请尝试检查网络，或切换节点/DNS 后重试。",
+    "hintSsl": "TLS/证书校验失败，请尝试检查系统时间或代理证书设置。",
+    "hintBlocked": "请求被拦截，请尝试切换节点或镜像，或在设置中导入 cf_clearance Cookie。",
+    "hintServer": "站点服务器暂时出错，请尝试稍后重试或切换节点。",
+    "hintUnreachable": "无法连接到站点，请尝试检查代理或节点是否可用后重试。",
+    "hintNetwork": "网络请求失败，请尝试检查网络连接和代理设置后重试。",
+    "hintSpeedTest": "测速失败，请尝试检查设置中的代理或节点后重试。",
     "libraryLabel": "库存", "librarySearchPlaceholder": "搜索库存…", "libraryRefresh": "刷新库存", "libraryEmpty": "库存里还没有视频。",
     "libraryLoading": "正在读取库存…", "libraryCoversWorking": "正在补全封面…",
     "librarySummary": "共 {n} 个视频", "libraryMissingCovers": "缺 {n} 张封面",
@@ -652,8 +674,33 @@ function el(tag, className, text) {
   return node;
 }
 
+const HINT_ADVICE_RE = /(请尝试|请检查|请稍后|请使用|请确认|请重试|请改用|请切换|请先|請嘗試|請檢查|請稍後|請使用|請確認|請重試|請改用|請切換|請先|please try|try again|try later|try another|check your|check the|reopen the app|in settings|in the settings)/i;
+const HINT_RULES = [
+  ["hintTimeout", /(timed?\s*out|readtimeout|connecttimeout|timeout|超时|逾時|タイムアウト|errcode:?\s*28\b|winerror 10060)/i],
+  ["hintProxy", /(proxyerror|connect to proxy|proxy handshake|connection refused|actively refused|winerror 10061|connection\s*reset|connectionreset|connection aborted|connectionerror|remotedisconnected|强迫关闭|強制關閉|errcode:?\s*(7|97)\b|couldn't connect to server|failed to establish a new connection|连接被拒绝|連接被拒絕)/i],
+  ["hintDns", /(getaddrinfo|nameresolution|name or service not known|failed to resolve|err_name_not_resolved|nodename nor servname|could not resolve|域名解析)/i],
+  ["hintSsl", /(sslerror|ssl:|certificate verify|certificate|tlsv1|handshake failure|unknown ca)/i],
+  ["hintBlocked", /(cloudflare|cf-chl|attention required|just a moment|\b403\b|\b429\b|too many requests|blocked|拦截|攔截|封锁|封鎖)/i],
+  ["hintServer", /(\b50[0-4]\b|bad gateway|service unavailable|gateway time-?out|internal server error)/i],
+  ["hintUnreachable", /(unreachable|不可达|不可達|无法连接到站点)/i],
+  ["hintNetwork", /(network|网络|網路|socket|fetch failed|failed to fetch|load failed|httpconnectionpool|httpsconnectionpool|max retries exceeded|connecterror|请求失败|request failed)/i]
+];
+
+function statusHint(text) {
+  const message = typeof text === "string" ? text : "";
+  if (!message || HINT_ADVICE_RE.test(message)) return "";
+  for (const rule of HINT_RULES) {
+    if (rule[1].test(message)) return t(rule[0]);
+  }
+  return "";
+}
+
 function renderStatus(node, status) {
-  if (node) node.textContent = !status ? "" : (status.raw !== undefined ? status.raw : t(status.key, status.vars));
+  if (!node) return;
+  const text = !status ? "" : (status.raw !== undefined ? status.raw : t(status.key, status.vars));
+  node.textContent = text;
+  const hint = text ? statusHint(text) : "";
+  if (hint) node.append(el("span", "status-hint-text", hint));
 }
 
 function patchText(ref, key, node, value) {
@@ -987,7 +1034,7 @@ function createDownloadRow(item) {
   root.setAttribute("aria-busy", "false");
   const ref = {
     root, item, title: null, meta: null, progressWrap: null, progress: null, percent: null,
-    transfer: null, error: null, folder: null, primary: null, remove: null, busy: false, category: "",
+    transfer: null, error: null, errorHint: null, folder: null, primary: null, remove: null, busy: false, category: "",
     primaryAction: "", showProgress: false, lastProgress: null, lastText: Object.create(null)
   };
   if (typeof item.thumbnail === "string" && item.thumbnail) {
@@ -1010,6 +1057,8 @@ function createDownloadRow(item) {
   ref.error = el("p", "dl-error");
   ref.error.hidden = true;
   ref.error.setAttribute("role", "alert");
+  ref.errorHint = el("p", "dl-error-hint");
+  ref.errorHint.hidden = true;
   const actions = el("div", "dl-actions");
   ref.folder = el("button", "dl-folder", t("openShort"));
   ref.folder.type = "button";
@@ -1020,7 +1069,7 @@ function createDownloadRow(item) {
   ref.remove = el("button", "dl-remove", t("remove"));
   ref.remove.type = "button";
   actions.append(ref.folder, ref.primary, ref.remove);
-  main.append(ref.title, ref.meta, ref.progressWrap, ref.transfer, ref.error, actions);
+  main.append(ref.title, ref.meta, ref.progressWrap, ref.transfer, ref.error, ref.errorHint, actions);
   root.append(main);
   ref.folder.addEventListener("click", () => {
     const dest = ref.item && typeof ref.item.dest === "string" ? ref.item.dest : "";
@@ -1092,6 +1141,9 @@ function patchDownloadRow(ref, item) {
   const errorText = typeof item.error_text === "string" ? item.error_text : "";
   patchText(ref, "error", ref.error, errorText);
   if (ref.error.hidden !== !errorText) ref.error.hidden = !errorText;
+  const errorHint = errorText ? statusHint(errorText) : "";
+  patchText(ref, "errorHint", ref.errorHint, errorHint);
+  if (ref.errorHint.hidden !== !errorHint) ref.errorHint.hidden = !errorHint;
   const action = typeof item.primary_action === "string" ? item.primary_action : "";
   const visibleAction = action && ACTION_KEYS[action] ? action : "";
   if (ref.primaryAction !== visibleAction) {
@@ -1189,6 +1241,11 @@ function updateDynamicI18n() {
     ref.folder.textContent = t("openShort");
     ref.lastText.folder = t("openShort");
     ref.progress.setAttribute("aria-label", t("downloadProgress"));
+    if (ref.errorHint) {
+      const hintText = typeof ref.item.error_text === "string" ? statusHint(ref.item.error_text) : "";
+      patchText(ref, "errorHint", ref.errorHint, hintText);
+      if (ref.errorHint.hidden !== !hintText) ref.errorHint.hidden = !hintText;
+    }
   }
   $("tabLibrary").textContent = t("tabLibrary");
   if (state.libraryLoaded) renderLibrary();
@@ -1757,20 +1814,36 @@ function renderSpeedTest() {
   button.disabled = Boolean(state.speedtestBusy);
   const node = $("speedLatency");
   if (!node) return;
+  const hintNode = $("speedHint");
+  let hint = "";
   const status = state.speedtestStatus;
-  if (!status) { node.textContent = ""; return; }
-  if (status.key) { node.textContent = t(status.key); return; }
-  const results = Array.isArray(status.results) ? status.results : [];
-  const frag = document.createDocumentFragment();
-  for (const result of results) {
-    if (!result || typeof result !== "object") continue;
-    if (frag.childNodes.length) frag.append(document.createTextNode(" · "));
-    const ok = result.ok === true;
-    const site = typeof result.site === "string" ? result.site : "";
-    const text = ok ? `${site} ${Math.round(Number(result.latency_ms) || 0)} ms` : `${site} ${t("speedTestUnreachable")}`;
-    frag.append(el("span", ok ? "speed-item ok" : "speed-item fail", text));
+  if (!status) {
+    node.textContent = "";
+  } else if (status.key) {
+    node.textContent = t(status.key);
+    if (status.key === "speedTestFailed") hint = t("hintSpeedTest");
+  } else {
+    const results = Array.isArray(status.results) ? status.results : [];
+    const frag = document.createDocumentFragment();
+    let total = 0;
+    let failures = 0;
+    for (const result of results) {
+      if (!result || typeof result !== "object") continue;
+      if (frag.childNodes.length) frag.append(document.createTextNode(" · "));
+      const ok = result.ok === true;
+      const site = typeof result.site === "string" ? result.site : "";
+      const text = ok ? `${site} ${Math.round(Number(result.latency_ms) || 0)} ms` : `${site} ${t("speedTestUnreachable")}`;
+      frag.append(el("span", ok ? "speed-item ok" : "speed-item fail", text));
+      total++;
+      if (!ok) failures++;
+    }
+    node.replaceChildren(frag);
+    if (total > 0 && failures === total) hint = t("hintUnreachable");
   }
-  node.replaceChildren(frag);
+  if (hintNode) {
+    hintNode.textContent = hint;
+    hintNode.hidden = !hint;
+  }
 }
 
 async function runSpeedTest() {

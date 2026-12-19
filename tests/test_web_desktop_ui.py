@@ -327,6 +327,50 @@ def test_video_mode_and_low_traffic_mode_wired():
     assert 'applyUiMode();' in save_pref_src
 
 
+def test_network_error_hints_wired():
+    tables = _i18n_tables()
+    hint_keys = (
+        'hintTimeout', 'hintProxy', 'hintDns', 'hintSsl', 'hintBlocked',
+        'hintServer', 'hintUnreachable', 'hintNetwork', 'hintSpeedTest',
+    )
+    for key in hint_keys:
+        assert tables['en'][key], key
+        assert tables['zh'][key], key
+    # Every classifier rule resolves to an i18n key present in both tables.
+    rules = re.findall(r'\["(hint[A-Za-z]+)",', JS)
+    assert set(rules) == set(hint_keys) - {'hintSpeedTest'}, rules
+    for key in rules:
+        assert key in tables['en'] and key in tables['zh'], key
+    # Hints read like "X failed — try Y" in Chinese and English.
+    assert tables['zh']['hintTimeout'].startswith('连接超时') and '请尝试' in tables['zh']['hintTimeout']
+    assert 'try' in tables['en']['hintTimeout'].lower()
+    assert '请尝试' in tables['zh']['hintProxy']
+    assert '请尝试' in tables['zh']['hintNetwork']
+
+    assert 'const HINT_ADVICE_RE' in JS
+    assert 'const HINT_RULES' in JS
+    assert 'function statusHint(text)' in JS
+    assert 'HINT_ADVICE_RE.test(message)' in JS
+    render_status_src = JS.split('function renderStatus(node, status) {', 1)[1].split('\n}', 1)[0]
+    assert 'statusHint(text)' in render_status_src
+    assert 'status-hint-text' in render_status_src
+    assert 'node.append(el("span", "status-hint-text", hint))' in render_status_src
+    # Rows and the speed test surface hints as well.
+    patch_row_src = JS.split('function patchDownloadRow(ref, item) {', 1)[1].split('\n}', 1)[0]
+    assert 'statusHint(errorText)' in patch_row_src
+    assert 'ref.errorHint' in patch_row_src
+    assert 'ref.errorHint = el("p", "dl-error-hint")' in JS
+    assert 'id="speedHint"' in HTML
+    speed_src = JS.split('function renderSpeedTest()', 1)[1].split('\n}', 1)[0]
+    assert 'hintSpeedTest' in speed_src and 'hintUnreachable' in speed_src
+    assert '$("speedHint")' in speed_src
+    assert '.status-hint-text{' in CSS and '.dl-error-hint{' in CSS
+
+    # Messages that already carry advice do not get a second hint.
+    advice = re.search(r'const HINT_ADVICE_RE = /(.*)/i;', JS)
+    assert advice and '请重试' in advice.group(1) and 'please try' in advice.group(1)
+
+
 def build_endpoint_used(path):
     return ('"' + path + '"') in JS
 

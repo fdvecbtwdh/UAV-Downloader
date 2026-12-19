@@ -152,15 +152,10 @@ def test_windows_distribution_is_hardened_and_verifiable():
     assert 'actions/attest@v4' in workflow
     assert 'attestations: write' in workflow
     assert 'Compatibility alias is not byte-identical' not in workflow
-    for documentation in (
-        '"README.md"',
-        '"README.en.md"',
-        '"README.zh-CN.md"',
-        '"README.ja.md"',
-        '"THIRD_PARTY_NOTICES.md"',
-        '"WINDOWS_SECURITY.md"',
-    ):
-        assert documentation in workflow
+    # The workflow builds on every push to master (see
+    # tests/test_auto_release_workflow.py); it must not carry an exclusive
+    # path filter that would skip documentation-only commits.
+    assert 'paths:' not in workflow
 
 
 def test_all_readme_languages_are_complete_and_cross_linked():

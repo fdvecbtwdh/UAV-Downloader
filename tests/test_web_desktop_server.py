@@ -1071,8 +1071,11 @@ def test_thumbnail_route_allowlist_jpeg_and_not_found(service_factory,
     base, _srv, svc, _mgr = start_api(service_factory, server_factory)
     thumb_calls = []
 
-    def fake_thumbnail(url, site_key=''):
+    cache_flags = []
+
+    def fake_thumbnail(url, site_key='', **kwargs):
         thumb_calls.append((url, site_key))
+        cache_flags.append(kwargs.get('cache', True))
         return Image.new('RGB', (8, 6), (255, 0, 0))
 
     monkeypatch.setattr(
@@ -1097,12 +1100,14 @@ def test_thumbnail_route_allowlist_jpeg_and_not_found(service_factory,
         assert image.format == 'JPEG'
         assert image.size == (8, 6)
     assert thumb_calls[-1] == (THUMB, 'JableTV')
+    # The desktop UI keeps its own blob cache; the backend PIL cache stays off.
+    assert cache_flags == [False]
 
     missing = 'https://img.example.com/missing.jpg'
     svc._thumb_allow.add(missing)
     monkeypatch.setattr(
         'uav_downloader.apps.browse._fetch_thumbnail',
-        lambda url, site_key='': None)
+        lambda url, site_key='', **kwargs: None)
     status, _headers, body = http_request(
         base, '/api/thumb', {'url': missing})
     assert status == 404
@@ -1831,7 +1836,7 @@ def test_downloads_snapshot_registers_thumbnail_allowlist(
 
     calls = []
 
-    def fake_thumbnail(url, site_key=''):
+    def fake_thumbnail(url, site_key='', **kwargs):
         calls.append((url, site_key))
         return Image.new('RGB', (4, 4), (0, 255, 0))
 

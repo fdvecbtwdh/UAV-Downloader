@@ -566,7 +566,7 @@ const I18N = {
 };
 
 const POLL_MS = 2000;
-const THUMB_CONCURRENCY = 4;
+const THUMB_CONCURRENCY = 6;
 const THUMB_CACHE_MAX = 300;
 const LIB_COVER_CONCURRENCY = 4;
 const LIB_COVER_CACHE_MAX = 200;
@@ -654,6 +654,8 @@ const state = {
   libCoverActive: 0,
   libObserver: null,
   libGen: 0,
+  libSearchTimer: null,
+  categoryCache: new Map(),
   uiModeBusy: false
 };
 
@@ -707,6 +709,10 @@ function patchText(ref, key, node, value) {
   if (ref.lastText[key] === value) return;
   ref.lastText[key] = value;
   node.textContent = value;
+}
+
+function setText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function setBrowseStatus(status) { state.browseStatus = status; renderStatus($("browseStatus"), status); }
@@ -785,9 +791,14 @@ async function api(path, body) {
   return data;
 }
 
+function shouldPoll() {
+  return Boolean(state.token) && !state.authStopped && !state.pollStopped &&
+    state.tab === "downloads" && !document.hidden;
+}
+
 function schedulePoll(delay) {
   clearPollTimer();
-  if (!state.token || state.authStopped || state.pollStopped) return;
+  if (!shouldPoll()) return;
   state.pollTimer = setTimeout(() => { state.pollTimer = null; pollDownloads(); }, delay);
 }
 
@@ -828,13 +839,13 @@ function renderDownloadsHeader() {
   const snapshot = state.snapshot || {};
   const prefs = state.prefs || {};
   const dest = (typeof snapshot.dest === "string" && snapshot.dest) || (typeof prefs.dest === "string" ? prefs.dest : "");
-  $("destLine").textContent = t("downloadingTo", {dest});
+  setText($("destLine"), t("downloadingTo", {dest}));
   const items = Array.isArray(snapshot.items) ? snapshot.items : [];
   const total = Number.isFinite(Number(snapshot.total)) ? Number(snapshot.total) : items.length;
   const counts = snapshot.counts && typeof snapshot.counts === "object" ? snapshot.counts : {};
   const active = Number.isFinite(Number(counts.active)) ? Number(counts.active) : 0;
   const pending = Number.isFinite(Number(counts.pending)) ? Number(counts.pending) : 0;
-  $("downloadCounts").textContent = t("countsLine", {total, active, pending});
+  setText($("downloadCounts"), t("countsLine", {total, active, pending}));
 }
 
 function applyDownloads(snapshot) {
@@ -868,7 +879,7 @@ function applyDownloadFilter() {
     const category = itemCategory(item);
     if (category !== "other" && Object.prototype.hasOwnProperty.call(counts, category)) counts[category]++;
   }
-  for (const name of DL_FILTERS) if (nodes[name]) nodes[name].textContent = String(counts[name] || 0);
+  for (const name of DL_FILTERS) if (nodes[name]) setText(nodes[name], String(counts[name] || 0));
   const filter = DL_FILTERS.includes(state.dlFilter) ? state.dlFilter : "all";
   state.dlFilter = filter;
   for (const chip of $("dlFilters").querySelectorAll(".filter-chip")) {
@@ -892,7 +903,7 @@ function applyDownloadFilter() {
   let done = 0;
   for (const item of items) if (itemCategory(item) === "done") done++;
   const total = items.length;
-  $("dlFooter").textContent = t("dlFooterDone", {done, shown: visible, total});
+  setText($("dlFooter"), t("dlFooterDone", {done, shown: visible, total}));
   const noMatches = $("dlNoMatches");
   const showNoMatches = total > 0 && visible === 0;
   if (noMatches.hidden !== !showNoMatches) noMatches.hidden = !showNoMatches;
@@ -1414,11 +1425,23 @@ function buildCategoryButtons(categories) {
 async function loadCategories() {
   const site = state.site;
   const seq = ++state.catSeq;
-  setCategoryStatus({key: "loading"});
+  const cached = state.categoryCache.get(site);
+  if (cached && cached.length) {
+    // Show the last known categories at once, then refresh them in the background.
+    buildCategoryButtons(cached);
+    setCategoryStatus(null);
+    if (state.mode === "" && !state.base) {
+      const firstBtn = $("categoryList").querySelector(".category-btn");
+      if (firstBtn) firstBtn.click();
+    }
+  } else {
+    setCategoryStatus({key: "loading"});
+  }
   try {
     const data = await api("/api/categories", {site});
     if (seq !== state.catSeq || site !== state.site) return;
     const categories = Array.isArray(data.categories) ? data.categories : [];
+    if (categories.length) state.categoryCache.set(site, categories);
     buildCategoryButtons(categories);
     if (typeof data.error === "string" && data.error) setCategoryStatus({raw: data.error});
     else if (!categories.length) setCategoryStatus({key: "noCategories"});
@@ -2379,6 +2402,8 @@ function setupDesktopBridge() {
 
 function switchTab(name) {
   if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "settings") name = "browse";
+  state.tab = name;
+  if (name !== "downloads") clearPollTimer();
   for (const btn of document.querySelectorAll(".tab-btn")) {
     const on = btn.dataset.tab === name;
     btn.classList.toggle("active", on);
@@ -2439,8 +2464,12 @@ function bindEvents() {
     applyDownloadFilter();
   });
   $("libSearch").addEventListener("input", () => {
-    state.libQuery = $("libSearch").value;
-    renderLibrary();
+    if (state.libSearchTimer !== null) clearTimeout(state.libSearchTimer);
+    state.libSearchTimer = setTimeout(() => {
+      state.libSearchTimer = null;
+      state.libQuery = $("libSearch").value;
+      renderLibrary();
+    }, 120);
   });
   $("libRefresh").addEventListener("click", () => { if (!state.libraryBusy) loadLibrary(); });
   $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
@@ -2459,6 +2488,10 @@ function bindEvents() {
   $("prefNotify").addEventListener("change", () => savePref("notify_on_complete", $("prefNotify").checked));
   $("prefSubtitle").addEventListener("change", () => savePref("subtitle", $("prefSubtitle").value));
   $("prefRecognitionQuality").addEventListener("change", () => savePref("recognition_quality", $("prefRecognitionQuality").value));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { clearPollTimer(); return; }
+    if (state.tab === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
+  });
   $("saveProxy").addEventListener("click", saveProxyAction);
   $("useSystemProxy").addEventListener("click", useSystemProxyAction);
   $("clearProxy").addEventListener("click", clearProxyAction);

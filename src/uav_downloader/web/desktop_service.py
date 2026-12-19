@@ -711,7 +711,7 @@ class DesktopService:
         if not self._is_thumbnail_allowed(url):
             raise ValueError('Thumbnail URL is not allowlisted')
         try:
-            image = browse_module._fetch_thumbnail(url, site)
+            image = browse_module._fetch_thumbnail(url, site, cache=False)
         except Exception:
             return None
         if image is None:

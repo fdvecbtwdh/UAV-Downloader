@@ -809,3 +809,84 @@ def test_library_service_http_routes(tmp_path, server_factory, monkeypatch):
     status, _headers, _body = http_request(
         base, '/api/library/open', {'name': 'sample.mp4', 'extra': 1})
     assert status == 400
+
+
+# ── performance helpers ─────────────────────────────────────────────
+
+def test_rescan_skips_index_write_when_entries_unchanged(tmp_path, monkeypatch):
+    root = tmp_path / 'lib'
+    root.mkdir()
+    idx = tmp_path / 'library_index.json'
+    write_video(root, 'clip.mp4', b'clip', mtime=1_700_000_000)
+    calls = []
+    original = library._save_index
+
+    def counting_save(path, data):
+        calls.append(path)
+        return original(path, data)
+
+    monkeypatch.setattr(library, '_save_index', counting_save)
+    first = library.scan_library(str(root), [], str(idx))
+    assert [item['name'] for item in first['items']] == ['clip.mp4']
+    assert len(calls) == 1
+    before = idx.read_text(encoding='utf-8')
+
+    second = library.scan_library(str(root), [], str(idx))
+    assert [item['name'] for item in second['items']] == ['clip.mp4']
+    assert len(calls) == 1
+    assert idx.read_text(encoding='utf-8') == before
+
+    # A new file changes the entries and rewrites the index.
+    write_video(root, 'clip2.mp4', b'clip2', mtime=1_700_000_100)
+    library.scan_library(str(root), [], str(idx))
+    assert len(calls) == 2
+
+    # Removing a file prunes its entry and rewrites again.
+    (root / 'clip.mp4').unlink()
+    library.scan_library(str(root), [], str(idx))
+    assert len(calls) == 3
+    raw = json.loads(idx.read_text(encoding='utf-8'))
+    root_key = os.path.normcase(os.path.abspath(str(root)))
+    assert list(raw['roots'][root_key]['entries']) == ['clip2.mp4']
+
+
+def test_fetch_thumbnail_cache_flag_controls_pil_cache(monkeypatch):
+    from uav_downloader.apps import browse as browse_module
+    buffer = io.BytesIO()
+    Image.new('RGB', (32, 18), (10, 20, 30)).save(buffer, 'PNG')
+    payload = buffer.getvalue()
+
+    class _Response:
+        status_code = 200
+        content = payload
+
+        def close(self):
+            pass
+
+    class _Session:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append(url)
+            return _Response()
+
+    session = _Session()
+    monkeypatch.setattr(browse_module, '_get_thumb_session', lambda: session)
+    monkeypatch.setattr(browse_module, '_thumb_cache', {})
+
+    first = browse_module._fetch_thumbnail(
+        'https://img.example/a.jpg', 'Hanime1', cache=False)
+    second = browse_module._fetch_thumbnail(
+        'https://img.example/a.jpg', 'Hanime1', cache=False)
+    assert first is not None and second is not None
+    assert len(session.calls) == 2
+    assert browse_module._thumb_cache == {}
+
+    cached_a = browse_module._fetch_thumbnail(
+        'https://img.example/b.jpg', 'Hanime1')
+    cached_b = browse_module._fetch_thumbnail(
+        'https://img.example/b.jpg', 'Hanime1')
+    assert cached_a is cached_b
+    assert len(session.calls) == 3
+    assert 'https://img.example/b.jpg' in browse_module._thumb_cache

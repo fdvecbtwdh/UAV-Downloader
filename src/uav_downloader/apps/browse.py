@@ -1513,13 +1513,20 @@ def _thumbnail_request_context(url: str, site_key: str = ''):
     return request_headers, cookies
 
 
-def _fetch_thumbnail(url: str, site_key: str = '') -> Optional[Image.Image]:
-    """Download and decode a thumbnail; cached per-URL."""
+def _fetch_thumbnail(url: str, site_key: str = '',
+                     *, cache: bool = True) -> Optional[Image.Image]:
+    """Download and decode a thumbnail; cached per-URL unless ``cache`` is false.
+
+    The HTML desktop UI keeps its own blob cache in the page, so it disables
+    this decoded-image cache to avoid holding up to 200 RGB bitmaps (~30 MB)
+    in the backend process.
+    """
     if not url:
         return None
-    cached = _thumb_cache.get(url)
-    if cached is not None:
-        return cached
+    if cache:
+        cached = _thumb_cache.get(url)
+        if cached is not None:
+            return cached
     request_headers, cookies = _thumbnail_request_context(url, site_key)
     attempts = [(request_headers, cookies)]
     if request_headers != headers or cookies is not None:
@@ -1550,13 +1557,14 @@ def _fetch_thumbnail(url: str, site_key: str = '') -> Optional[Image.Image]:
                     response.close()
                 except Exception:
                     pass
-        with _thumb_cache_lock:
-            _thumb_cache[url] = img
-            # Limit cache growth — under the lock so a concurrent insert can't resize the
-            # dict mid-iteration (RuntimeError: dictionary changed size during iteration).
-            if len(_thumb_cache) > 200:
-                for k in list(_thumb_cache.keys())[:40]:
-                    _thumb_cache.pop(k, None)
+        if cache:
+            with _thumb_cache_lock:
+                _thumb_cache[url] = img
+                # Limit cache growth — under the lock so a concurrent insert can't resize the
+                # dict mid-iteration (RuntimeError: dictionary changed size during iteration).
+                if len(_thumb_cache) > 200:
+                    for k in list(_thumb_cache.keys())[:40]:
+                        _thumb_cache.pop(k, None)
         return img
     return None
 

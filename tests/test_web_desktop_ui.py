@@ -382,6 +382,26 @@ def test_network_error_hints_wired():
     assert advice and '请重试' in advice.group(1) and 'please try' in advice.group(1)
 
 
+def test_poll_gating_and_render_performance_wiring():
+    assert 'const THUMB_CONCURRENCY = 6;' in JS
+    assert 'function shouldPoll()' in JS
+    assert 'state.tab === "downloads" && !document.hidden' in JS
+    assert 'state.tab = name;' in JS
+    assert 'if (name !== "downloads") clearPollTimer();' in JS
+    assert 'document.addEventListener("visibilitychange"' in JS
+    assert 'function setText(node, text)' in JS
+    assert 'if (node && node.textContent !== text) node.textContent = text;' in JS
+    assert 'setText($("dlFooter")' in JS
+    assert 'setText($("downloadCounts")' in JS
+    assert 'setText($("destLine")' in JS
+    assert 'state.categoryCache' in JS
+    assert 'const cached = state.categoryCache.get(site);' in JS
+    assert 'state.categoryCache.set(site, categories);' in JS
+    assert 'state.libSearchTimer' in JS
+    assert 'if (state.libSearchTimer !== null) clearTimeout(state.libSearchTimer);' in JS
+    assert '}, 120);' in JS
+
+
 def build_endpoint_used(path):
     return ('"' + path + '"') in JS
 

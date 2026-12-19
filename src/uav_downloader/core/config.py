@@ -28,6 +28,8 @@ RATE_LIMIT_WAITS = {
 
 _cf_lock = threading.Lock()
 _prefs_lock = threading.Lock()
+_prefs_read_cache = {}
+_prefs_read_lock = threading.Lock()
 _proxy_lock = threading.Lock()
 _PROXY_UNSET = object()
 _proxy_url_cache = _PROXY_UNSET
@@ -78,16 +80,38 @@ def queue_csv_path():
 
 
 def _load_prefs():
+    """Read ui_prefs.json, reusing the last parse while the file is unchanged.
+
+    Desktop bootstrap calls ~20 preference getters in a row; without this
+    cache each one re-read and re-parsed the same file.
+    """
+    path = _ui_prefs_path()
     try:
-        with open(_ui_prefs_path(), 'r', encoding='utf-8') as f:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size, getattr(st, 'st_ino', 0))
+    except OSError:
+        with _prefs_read_lock:
+            _prefs_read_cache.clear()
+        return {}
+    with _prefs_read_lock:
+        cached = _prefs_read_cache.get(path)
+        if cached is not None and cached[0] == stamp:
+            return dict(cached[1])
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
             raw = json.load(f)
     except Exception:
         return {}
     if isinstance(raw, dict):
-        return dict(raw)
-    if isinstance(raw, str):
-        return {'theme': raw}
-    return {}
+        data = dict(raw)
+    elif isinstance(raw, str):
+        data = {'theme': raw}
+    else:
+        data = {}
+    with _prefs_read_lock:
+        _prefs_read_cache.clear()
+        _prefs_read_cache[path] = (stamp, data)
+    return dict(data)
 
 
 def _save_prefs(prefs):
@@ -100,6 +124,8 @@ def _save_prefs(prefs):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+    with _prefs_read_lock:
+        _prefs_read_cache.clear()
 
 
 def get_theme():

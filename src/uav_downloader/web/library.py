@@ -47,7 +47,7 @@ def index_path() -> str:
 def _fetch_cover_image(url: str, site: str = ''):
     """Fetch and decode a thumbnail through the Browse transport."""
     from uav_downloader.apps import browse as browse_module
-    return browse_module._fetch_thumbnail(url, site)
+    return browse_module._fetch_thumbnail(url, site, cache=False)
 
 
 def _normalize(text) -> str:
@@ -243,6 +243,21 @@ def _merge_metadata(matched, saved, stem: str) -> dict:
     }
 
 
+def _entry_signature(entry):
+    if not isinstance(entry, dict):
+        return None
+    return {key: value for key, value in entry.items() if key != 'updated_at'}
+
+
+def _entries_unchanged(new_entries, saved_entries) -> bool:
+    if not isinstance(saved_entries, dict) or set(new_entries) != set(saved_entries):
+        return False
+    for name, entry in new_entries.items():
+        if _entry_signature(entry) != _entry_signature(saved_entries.get(name)):
+            return False
+    return True
+
+
 def _abs_root(root) -> str:
     try:
         return os.path.abspath(os.path.expanduser(str(root)))
@@ -373,11 +388,16 @@ def scan_library(root: str, queue_items, index_file: str | None = None) -> dict:
                 saved_name in present and
                 saved_name not in entries):
             entries[saved_name] = saved_entry
+    existing_root = roots.get(root_key)
+    unchanged = (
+        isinstance(existing_root, dict) and
+        _entries_unchanged(entries, existing_root.get('entries')))
     roots[root_key] = {'entries': entries}
-    try:
-        _save_index(index_file, {'version': 1, 'roots': roots})
-    except Exception:
-        pass
+    if not unchanged:
+        try:
+            _save_index(index_file, {'version': 1, 'roots': roots})
+        except Exception:
+            pass
 
     missing_covers = sum(
         1 for item in items if not item['has_cover'])

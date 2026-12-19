@@ -102,6 +102,9 @@ jobs:
       - name: Validate FFmpeg provenance and media operations
         run: python packaging/ffmpeg/verify.py --report ffmpeg-verification.json
 
+      - name: Warm up Node.js for the JS syntax test
+        run: node --version
+
       - name: Run tests
         run: python -m pytest tests/ -q --timeout=20
 

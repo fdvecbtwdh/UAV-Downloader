@@ -24,7 +24,7 @@ _CSP = (
 _PREF_KEYS = frozenset({
     'dest', 'resolution', 'max_workers', 'concurrency', 'lang',
     'fast_engine', 'fast_connections',
-    'theme', 'subtitle', 'recognition_quality', 'filename_mode',
+    'theme', 'ui_mode', 'subtitle', 'recognition_quality', 'filename_mode',
     'filename_template', 'speed_limit_mbps', 'auto_retry_count',
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
 })
@@ -74,6 +74,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                                  lambda data: service.clear_finished()),
         '/api/downloads/start_all': (set(), set(), 0,
                                      lambda data: service.start_all()),
+        '/api/downloads/retry_all': (set(), set(), 0,
+                                     lambda data: service.retry_all()),
         '/api/downloads/pause_all': (set(), set(), 0,
                                      lambda data: service.pause_all()),
         '/api/downloads/cancel_all': (set(), set(), 0,
@@ -102,6 +104,15 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                 data['host'], data['cookie'], data['ua'])),
         '/api/cf/clear': ({'host'}, {'host'}, 0,
                           lambda data: service.cf_clear(data['host'])),
+        '/api/library': (set(), set(), 0, lambda data: service.library()),
+        '/api/library/covers': (set(), set(), 0,
+                                lambda data: service.library_covers()),
+        '/api/library/cover': (
+            {'name'}, {'name'}, 0,
+            lambda data: service.library_cover(data['name'])),
+        '/api/library/open': (
+            {'name'}, {'name'}, 0,
+            lambda data: service.open_library_video(data['name'])),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -239,6 +250,11 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                 if self.path == '/api/thumb':
                     if result is None:
                         self._send(404, {'error': 'Thumbnail unavailable'})
+                    else:
+                        self._send(200, result, 'image/jpeg')
+                elif self.path == '/api/library/cover':
+                    if result is None:
+                        self._send(404, {'error': 'Cover unavailable'})
                     else:
                         self._send(200, result, 'image/jpeg')
                 else:

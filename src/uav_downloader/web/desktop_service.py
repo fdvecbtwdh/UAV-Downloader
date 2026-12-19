@@ -59,6 +59,7 @@ from uav_downloader.sites.hanime1 import Hanime1Browser
 from uav_downloader.sites.huangguo import HuangguoBrowser
 from uav_downloader.sites.supjav import SupJavBrowser
 from uav_downloader.ui.preview import open_video_preview
+from uav_downloader.web import library as library_module
 
 
 _LANGUAGE_CODES = {code for code, _name in LANGUAGES}
@@ -78,7 +79,7 @@ _MAX_VIDEO_ITEMS = 500
 _PREF_KEYS = frozenset({
     'dest', 'resolution', 'max_workers', 'concurrency', 'lang',
     'fast_engine', 'fast_connections',
-    'theme', 'subtitle', 'recognition_quality', 'filename_mode',
+    'theme', 'ui_mode', 'subtitle', 'recognition_quality', 'filename_mode',
     'filename_template', 'speed_limit_mbps', 'auto_retry_count',
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
 })
@@ -358,6 +359,7 @@ class DesktopService:
                 config.get_filename_template,
                 config.DEFAULT_FILENAME_TEMPLATE, str),
             'theme': self._pref(config.get_theme, 'system', str),
+            'ui_mode': self._pref(config.get_ui_mode, 'video', str),
             'subtitle': self._pref(config.get_subtitle_pref, 'none', str),
             'recognition_quality': self._pref(
                 config.get_recognition_quality, 'auto', str),
@@ -399,6 +401,23 @@ class DesktopService:
         except Exception as exc:
             raise ValueError('Could not open the preview') from exc
         return {'opened': bool(opened)}
+
+    # ── Library ─────────────────────────────────────────────────────
+    def library(self) -> dict:
+        return library_module.scan_library(
+            self.dest, self._manager.get_items(),
+            library_module.index_path())
+
+    def library_covers(self) -> dict:
+        return library_module.fetch_missing_covers(
+            self.dest, self._manager.get_items(),
+            library_module.index_path())
+
+    def library_cover(self, name):
+        return library_module.cover_file(self.dest, name)
+
+    def open_library_video(self, name) -> dict:
+        return {'opened': bool(library_module.open_video(self.dest, name))}
 
     def speedtest(self) -> dict:
         """Probe all featured sites in parallel and report latency per site."""
@@ -898,6 +917,55 @@ class DesktopService:
         self._save()
         return {'downloads': self.downloads(), 'started': count}
 
+    def retry_all(self) -> dict:
+        """Requeue every item that is not running and still needs work.
+
+        Unlike ``start_all`` this also retries finished downloads that carry
+        an error note (for example a failed subtitle stage), while skipping
+        cleanly completed rows and anything already queued or running.
+        """
+        dest = self.dest
+        count = 0
+        for item in list(self._manager.get_items()):
+            if getattr(item, 'local', False):
+                continue
+            url = getattr(item, 'url', '') or ''
+            if not isinstance(url, str) or not url:
+                continue
+            state = getattr(item, 'state', '') or ''
+            if state in ACTIVE_STATES or state in QUEUED_STATES:
+                continue
+            if state in ('下載中', '準備中'):
+                continue
+            if state in DONE_STATES and not getattr(item, 'error', ''):
+                continue
+            item_dest = getattr(item, 'dest', '') or dest
+            restart = getattr(self._manager, 'restart', None)
+            restarted = False
+            if callable(restart):
+                try:
+                    restarted = bool(restart(url, item_dest))
+                except Exception:
+                    restarted = False
+            if not restarted:
+                try:
+                    item.progress = 0
+                    item.speed = ''
+                    item.error = ''
+                    item.auto_requeues = 0
+                    item.retry_count = 0
+                except Exception:
+                    pass
+                try:
+                    accepted = self._manager.enqueue(url, item_dest)
+                except Exception:
+                    accepted = False
+                if not accepted:
+                    continue
+            count += 1
+        self._save()
+        return {'downloads': self.downloads(), 'retried': count}
+
     def pause_all(self) -> dict:
         count = self._manager.pause_all()
         self._save()
@@ -1137,6 +1205,12 @@ class DesktopService:
             if not isinstance(value, str) or value not in _VALID_THEMES:
                 raise ValueError('Invalid theme')
             validated['theme'] = value
+        if 'ui_mode' in patch:
+            value = patch['ui_mode']
+            if (not isinstance(value, str) or
+                    value not in config.VALID_UI_MODES):
+                raise ValueError('Invalid UI mode')
+            validated['ui_mode'] = value
         if 'subtitle' in patch:
             value = patch['subtitle']
             if not isinstance(value, str) or value not in config.VALID_SUBTITLE_PREFS:
@@ -1270,6 +1344,9 @@ class DesktopService:
         if 'theme' in validated:
             value = validated['theme']
             _apply(lambda: config.set_theme(value))
+        if 'ui_mode' in validated:
+            value = validated['ui_mode']
+            _apply(lambda: config.set_ui_mode(value))
         if 'subtitle' in validated:
             value = validated['subtitle']
             _apply(lambda: config.set_subtitle_pref(value))

@@ -8,11 +8,15 @@ HTML = r'''<!doctype html>
 <div id="app" hidden>
 <header class="app-header"><div class="header-inner">
 <h1 class="product"><span class="product-mark" aria-hidden="true">UAV</span>UAV Downloader</h1>
+<div class="header-controls">
 <nav class="tabs" role="tablist" aria-label="Sections" data-i18n-aria-label="tabsLabel">
 <button type="button" class="tab-btn active" role="tab" id="tabBrowse" data-tab="browse" aria-controls="viewBrowse" aria-selected="true" data-i18n="tabBrowse">Browse</button>
 <button type="button" class="tab-btn" role="tab" id="tabDownloads" data-tab="downloads" aria-controls="viewDownloads" aria-selected="false" data-i18n="tabDownloads">Downloads</button>
+<button type="button" class="tab-btn" role="tab" id="tabLibrary" data-tab="library" aria-controls="viewLibrary" aria-selected="false" data-i18n="tabLibrary">Library</button>
 <button type="button" class="tab-btn" role="tab" id="tabSettings" data-tab="settings" aria-controls="viewSettings" aria-selected="false" data-i18n="tabSettings">Settings</button>
 </nav>
+<button type="button" id="uiModeToggle" class="mode-toggle" aria-pressed="false" data-i18n="lowTrafficMode">Low-traffic mode</button>
+</div>
 </div></header>
 <main class="main">
 <section id="viewBrowse" class="view" role="tabpanel" aria-labelledby="tabBrowse">
@@ -30,7 +34,7 @@ HTML = r'''<!doctype html>
 <span id="speedLatency" class="speed-latency" role="status" aria-live="polite"></span>
 </div>
 </div>
-<div class="selection-bar">
+<div class="selection-bar" id="selectionBar">
 <span id="selectedCount" class="selected-count" aria-live="polite">0 selected</span>
 <button type="button" id="downloadSelected" class="primary" data-i18n="downloadSelected">Download selected</button>
 <button type="button" id="clearSelection" data-i18n="clearSelection">Clear selection</button>
@@ -65,6 +69,7 @@ HTML = r'''<!doctype html>
 <div class="panel downloads-toolbar">
 <div class="toolbar-row">
 <button type="button" id="downloadAll" data-i18n="downloadAll">Download all</button>
+<button type="button" id="retryAll" data-i18n="retryAll">Retry all</button>
 <label class="speed-label" for="speedSelect" data-i18n="speedLimitShort">Speed limit</label>
 <select id="speedSelect"><option value="0" data-i18n="unlimited">Unlimited</option><option value="0.5">0.5 MB/s</option><option value="1">1 MB/s</option><option value="2">2 MB/s</option><option value="5">5 MB/s</option><option value="10">10 MB/s</option><option value="15">15 MB/s</option><option value="25">25 MB/s</option></select>
 <button type="button" id="pauseAll" data-i18n="pauseAll">Pause all</button>
@@ -103,6 +108,18 @@ HTML = r'''<!doctype html>
 <p id="downloadsStatus" class="status-line" role="status" aria-live="polite"></p>
 <p id="downloadsEmpty" class="empty-hint" data-i18n="downloadsEmpty">No downloads yet.</p>
 <div id="downloadList" class="download-list" role="region" aria-label="Download list" data-i18n-aria-label="downloadListLabel"></div>
+</section>
+<section id="viewLibrary" class="view" role="tabpanel" aria-labelledby="tabLibrary" hidden>
+<div class="panel browse-controls">
+<div class="lib-toolbar">
+<input id="libSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search library…" data-i18n-placeholder="librarySearchPlaceholder">
+<button type="button" id="libRefresh" data-i18n="libraryRefresh">Refresh</button>
+</div>
+<p id="libStatus" class="status-line" role="status" aria-live="polite"></p>
+<p id="libCounts" class="counts-line"></p>
+</div>
+<p id="libEmpty" class="empty-hint" data-i18n="libraryEmpty" hidden>No downloaded videos yet.</p>
+<div id="libGrid" class="video-grid" role="region" aria-label="Library" data-i18n-aria-label="libraryLabel"></div>
 </section>
 <section id="viewSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
 <div class="panel settings-panel">
@@ -254,14 +271,14 @@ html{color-scheme:dark}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;-webkit-font-smoothing:antialiased}
 [hidden]{display:none!important}
 button,input,select,textarea{font:inherit;color:inherit}
-button{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:9px 14px;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+button{background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;padding:9px 14px;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
 button:hover{background:var(--card-hover);border-color:var(--border-hover)}
 button:active{transform:translateY(1px)}
 button:disabled{opacity:.5;cursor:not-allowed;transform:none}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
 .primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
-input,select,textarea{width:100%;background:var(--input-bg);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:9px 11px;color:var(--text)}
+input,select,textarea{width:100%;background:var(--input-bg);border:1px solid var(--border-strong);border-radius:10px;padding:9px 11px;color:var(--text)}
 textarea{resize:vertical;min-height:96px}
 input[type="number"]{width:88px}
 input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
@@ -270,14 +287,17 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .header-inner{max-width:1400px;margin:0 auto;padding:12px clamp(14px,3vw,28px);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .product{margin:0;font-size:1.15rem;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;font-weight:800}
 .product-mark{background:var(--accent);color:var(--accent-ink);border-radius:6px;padding:2px 7px;font-size:.72rem;letter-spacing:.08em}
-.tabs{display:flex;gap:6px;background:var(--strip-bg);padding:4px;border-radius:10px;border:1px solid var(--border)}
-.tab-btn{border:0;background:transparent;padding:7px 14px;font-weight:600;color:var(--muted);border-radius:7px}
+.header-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;background:var(--strip-bg);padding:4px;border-radius:999px;border:1px solid var(--border)}
+.tab-btn{border:0;background:transparent;padding:7px 14px;font-weight:600;color:var(--muted);border-radius:999px}
+.mode-toggle{border-radius:999px;padding:7px 13px;font-size:.8rem;font-weight:650;color:var(--muted);background:var(--strip-bg)}
+.mode-toggle.active{background:var(--selected-bg);border-color:var(--accent);color:var(--selected-ink)}
 .tab-btn:hover{background:var(--panel);color:var(--text)}
 .tab-btn.active{background:var(--accent);color:var(--accent-ink)}
 .tab-btn.active:hover{background:var(--accent-hover);color:var(--accent-ink)}
 .main{max-width:1400px;margin:0 auto;padding:20px clamp(14px,3vw,28px) 48px}
 .view{display:flex;flex-direction:column;gap:16px}
-.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
 .panel-title{margin:0;font-size:1rem;font-weight:800;letter-spacing:-.01em}
 .field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .field-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
@@ -302,7 +322,7 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .hint{font-size:.82rem;color:var(--muted);margin:0}
 .empty-hint{color:var(--muted);text-align:center;padding:28px 12px;border:1px dashed var(--border-strong);border-radius:var(--radius);margin:0}
 .video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
-.video-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:280px;transition:border-color .15s,transform .15s,box-shadow .15s}
+.video-card{background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:280px;transition:border-color .15s,transform .15s,box-shadow .15s}
 .video-card:hover{border-color:var(--border-strong);transform:translateY(-2px);box-shadow:var(--shadow)}
 .video-card.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,var(--thumb-a),var(--thumb-b));overflow:hidden;display:flex;align-items:center;justify-content:center}
@@ -320,7 +340,13 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .card-actions{display:flex;gap:6px;padding:8px 12px 12px;margin-top:auto;flex-wrap:wrap}
 .card-actions button{flex:1 1 auto;padding:7px 8px;font-size:.8rem;white-space:nowrap}
 .card-select[aria-pressed="true"]{background:var(--selected-bg);border-color:var(--accent);color:var(--selected-ink)}
+.lib-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lib-toolbar input{flex:1 1 220px;min-width:0}
+.lib-card .video-title{cursor:default;min-height:auto}
+.lib-card .thumb{cursor:default}
+.lib-meta{padding:0 12px 4px;margin:0;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 .pager{display:flex;align-items:center;justify-content:center;gap:14px}
+.pager button{border-radius:999px;padding:9px 20px}
 .page-label{color:var(--muted);font-size:.9rem;font-variant-numeric:tabular-nums}
 .add-form{display:flex;flex-direction:column;gap:12px}
 .dest-row{display:flex;flex-direction:column;gap:7px}
@@ -341,7 +367,7 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .dest-line{margin:0;font-weight:650;overflow-wrap:anywhere}
 .counts-line{margin:0;font-size:.85rem;color:var(--muted)}
 .download-list{display:flex;flex-direction:column;gap:10px}
-.dl-row{display:flex;gap:12px;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:var(--radius);padding:12px;align-items:flex-start;transition:border-color .15s,background .15s}
+.dl-row{display:flex;gap:12px;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:14px;padding:12px;align-items:flex-start;transition:border-color .15s,background .15s}
 .dl-row:hover{background:var(--card-hover)}
 .dl-row.state-active{border-left-color:var(--accent)}
 .dl-row.state-queued{border-left-color:var(--blue)}
@@ -350,7 +376,7 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .dl-row.state-failed{border-left-color:var(--danger);background:var(--error-row-bg)}
 .dl-row.state-other{border-left-color:var(--border-strong)}
 .dl-row.busy{opacity:.72}
-.dl-thumb{width:80px;height:45px;aspect-ratio:auto;flex:0 0 80px;border-radius:6px;display:block}
+.dl-thumb{width:80px;height:45px;aspect-ratio:auto;flex:0 0 80px;border-radius:10px;display:block}
 .dl-thumb .thumb-img{position:absolute;inset:0}
 .dl-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .dl-title{margin:0;font-size:.94rem;font-weight:650;overflow-wrap:anywhere;line-height:1.35}
@@ -371,6 +397,26 @@ progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
 .settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
 .banner{background:var(--banner-bg);border-bottom:1px solid var(--banner-border);color:var(--banner-ink);padding:10px 16px;text-align:center;font-weight:600}
 .banner-inline{border:1px solid var(--banner-border);border-radius:var(--radius);padding:10px 12px;text-align:left}
+html:not([data-ui-mode="lite"]) .browse-controls{background:transparent;border:0;padding:0;gap:12px}
+html:not([data-ui-mode="lite"]) .browse-controls .field-label{text-transform:none;letter-spacing:0;font-size:.8rem;font-weight:600}
+html:not([data-ui-mode="lite"]) .search-line input{border-radius:999px;padding:11px 18px;font-size:1rem;background:var(--card)}
+html:not([data-ui-mode="lite"]) .search-line button{border-radius:999px;padding:11px 20px}
+html:not([data-ui-mode="lite"]) .speedtest-row{border-top:0;padding-top:0}
+html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:20px}
+html:not([data-ui-mode="lite"]) .video-card{background:transparent;border-color:transparent}
+html:not([data-ui-mode="lite"]) .video-card:hover{background:transparent;border-color:transparent;transform:none;box-shadow:none}
+html:not([data-ui-mode="lite"]) .video-card .thumb{border-radius:10px;border:1px solid var(--border)}
+html:not([data-ui-mode="lite"]) .video-card .video-thumb::after{content:"▶";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--overlay-bg);color:var(--overlay-ink);font-size:1.6rem;opacity:0;transition:opacity .15s;pointer-events:none}
+html:not([data-ui-mode="lite"]) .video-card .video-thumb:hover::after{opacity:1}
+html:not([data-ui-mode="lite"]) .video-title{padding:10px 4px 4px;font-size:.98rem;min-height:2.6em}
+html:not([data-ui-mode="lite"]) .lib-card .video-title{padding:10px 4px 4px}
+html:not([data-ui-mode="lite"]) .card-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 4px 4px}
+html:not([data-ui-mode="lite"]) .card-preview{grid-column:1/-1;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+html:not([data-ui-mode="lite"]) .card-preview:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+html:not([data-ui-mode="lite"]) .card-select,html:not([data-ui-mode="lite"]) .card-download{background:transparent;border-color:var(--border);color:var(--muted);font-size:.78rem;padding:7px 8px}
+html:not([data-ui-mode="lite"]) .lib-card .card-actions{display:flex}
+html:not([data-ui-mode="lite"]) .selection-bar{display:none}
+html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(720px,calc(100vw - 32px));border-radius:18px;z-index:15;box-shadow:var(--shadow);border-color:var(--accent)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
   .header-inner{padding:10px 14px;gap:10px}
@@ -390,7 +436,7 @@ progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
 JS = r'''"use strict";
 const I18N = {
   "en": {
-    "tabBrowse": "Browse", "tabDownloads": "Downloads", "tabSettings": "Settings", "tabsLabel": "Sections",
+    "tabBrowse": "Browse", "tabDownloads": "Downloads", "tabLibrary": "Library", "tabSettings": "Settings", "tabsLabel": "Sections",
     "siteLabel": "Site", "categoriesLabel": "Categories", "videosLabel": "Videos", "pagerLabel": "Pagination",
     "searchLabel": "Search query", "searchPlaceholder": "Search videos…", "search": "Search", "selectedCount": "{n} selected",
     "downloadSelected": "Download selected", "clearSelection": "Clear selection", "prev": "Previous", "next": "Next",
@@ -422,21 +468,28 @@ const I18N = {
     "cfHostLabel": "Host", "cfLoad": "Load", "cfCookieLabel": "cf_clearance cookie", "cfUserAgentLabel": "User-Agent", "cfClear": "Clear",
     "cfHosts": "Saved overrides: {hosts}", "cfNone": "No overrides saved", "cfHostRequired": "Enter a host first",
     "saveToLabel": "Save to", "browseShort": "Browse…", "openShort": "Open", "clearSearch": "Clear search",
-    "downloadAll": "Download all", "speedLimitShort": "Speed limit", "unlimited": "Unlimited",
+    "downloadAll": "Download all", "retryAll": "Retry all", "speedLimitShort": "Speed limit", "unlimited": "Unlimited",
     "pauseAll": "Pause all", "cancelAll": "Cancel all", "clearList": "Clear list",
     "subtitleLocal": "Add local videos", "importUrls": "Import URL file…", "pasteUrls": "Paste URLs", "exportQueue": "Export queue",
     "queueFilterAll": "All", "queueFilterActive": "Active", "queueFilterQueued": "Queued",
     "queueFilterFailed": "Failed", "queueFilterDone": "Done", "queueFilterPaused": "Paused",
     "queueSearchPlaceholder": "Search queue…", "dlNoMatches": "No downloads match the current filter.",
     "dlFooterDone": "Done {done} · Showing {shown} / {total}",
-    "startedCount": "Started {n} downloads", "pausedCount": "Paused {n} downloads",
+    "startedCount": "Started {n} downloads", "retriedCount": "Retrying {n} item(s)", "pausedCount": "Paused {n} downloads",
     "cancelAllConfirm": "Cancel all active and pending downloads?", "clearQueueConfirm": "Clear the entire download list?",
     "exportComplete": "Queue exported", "pasteUnavailable": "Clipboard is unavailable.",
     "subtitleLocalNeedMode": "Enable a subtitle mode in Settings first.",
-    "speedTest": "Speed test", "speedTesting": "Testing latency…", "speedTestFailed": "Speed test failed", "speedTestUnreachable": "unreachable"
+    "speedTest": "Speed test", "speedTesting": "Testing latency…", "speedTestFailed": "Speed test failed", "speedTestUnreachable": "unreachable",
+    "libraryLabel": "Library", "librarySearchPlaceholder": "Search library…", "libraryRefresh": "Refresh", "libraryEmpty": "No downloaded videos yet.",
+    "libraryLoading": "Loading library…", "libraryCoversWorking": "Downloading missing covers…",
+    "librarySummary": "{n} video(s)", "libraryMissingCovers": "{n} missing cover(s)",
+    "libraryCoversSummary": "Covers updated: {downloaded} downloaded, {failed} failed",
+    "libraryNoMatch": "No videos match the search.", "libraryPlay": "Play",
+    "libraryShowing": "Showing {shown} of {total}",
+    "lowTrafficMode": "Low-traffic mode", "watch": "▶ Watch"
   },
   "zh": {
-    "tabBrowse": "浏览", "tabDownloads": "下载", "tabSettings": "设置", "tabsLabel": "分区",
+    "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabSettings": "设置", "tabsLabel": "分区",
     "siteLabel": "站点", "categoriesLabel": "分类", "videosLabel": "视频", "pagerLabel": "分页",
     "searchLabel": "搜索关键词", "searchPlaceholder": "搜索视频…", "search": "搜索", "selectedCount": "已选 {n} 项",
     "downloadSelected": "下载所选", "clearSelection": "清除所选", "prev": "上一页", "next": "下一页",
@@ -468,24 +521,33 @@ const I18N = {
     "cfHostLabel": "主机", "cfLoad": "加载", "cfCookieLabel": "cf_clearance Cookie", "cfUserAgentLabel": "User-Agent（用户代理）", "cfClear": "清除",
     "cfHosts": "已保存的覆盖：{hosts}", "cfNone": "未保存任何覆盖", "cfHostRequired": "请先输入主机名",
     "saveToLabel": "保存到", "browseShort": "浏览…", "openShort": "打开", "clearSearch": "清除搜索",
-    "downloadAll": "全部下载", "speedLimitShort": "限速", "unlimited": "不限速",
+    "downloadAll": "全部下载", "retryAll": "全部重试", "speedLimitShort": "限速", "unlimited": "不限速",
     "pauseAll": "全部暂停", "cancelAll": "全部取消", "clearList": "清空",
     "subtitleLocal": "旧视频字幕", "importUrls": "导入网址", "pasteUrls": "粘贴网址", "exportQueue": "导出列表",
     "queueFilterAll": "全部", "queueFilterActive": "进行中", "queueFilterQueued": "排队中",
     "queueFilterFailed": "失败", "queueFilterDone": "历史记录", "queueFilterPaused": "已暂停",
     "queueSearchPlaceholder": "搜索队列…", "dlNoMatches": "没有符合当前筛选的下载任务。",
     "dlFooterDone": "已完成 {done} · 显示 {shown} / 共 {total}",
-    "startedCount": "已开始 {n} 个下载", "pausedCount": "已暂停 {n} 个下载",
+    "startedCount": "已开始 {n} 个下载", "retriedCount": "已开始重试 {n} 项", "pausedCount": "已暂停 {n} 个下载",
     "cancelAllConfirm": "取消所有进行中和等待中的下载？", "clearQueueConfirm": "清空整个下载列表？",
     "exportComplete": "队列已导出", "pasteUnavailable": "剪贴板不可用。",
     "subtitleLocalNeedMode": "请先在设置中启用字幕模式。",
-    "speedTest": "测速", "speedTesting": "测速中…", "speedTestFailed": "测速失败", "speedTestUnreachable": "不可达"
+    "speedTest": "测速", "speedTesting": "测速中…", "speedTestFailed": "测速失败", "speedTestUnreachable": "不可达",
+    "libraryLabel": "库存", "librarySearchPlaceholder": "搜索库存…", "libraryRefresh": "刷新库存", "libraryEmpty": "库存里还没有视频。",
+    "libraryLoading": "正在读取库存…", "libraryCoversWorking": "正在补全封面…",
+    "librarySummary": "共 {n} 个视频", "libraryMissingCovers": "缺 {n} 张封面",
+    "libraryCoversSummary": "封面补全完成：下载 {downloaded} 张，失败 {failed} 张",
+    "libraryNoMatch": "没有符合条件的视频。", "libraryPlay": "播放",
+    "libraryShowing": "显示 {shown} / 共 {total}",
+    "lowTrafficMode": "低流量模式", "watch": "▶ 观看"
   }
 };
 
 const POLL_MS = 2000;
 const THUMB_CONCURRENCY = 4;
 const THUMB_CACHE_MAX = 300;
+const LIB_COVER_CONCURRENCY = 4;
+const LIB_COVER_CACHE_MAX = 200;
 const ACTION_KEYS = {"pause": "actionPause", "resume": "actionResume", "retry": "actionRetry"};
 const DL_CATEGORIES = ["active", "queued", "failed", "done", "paused", "other"];
 const DL_FILTERS = ["all", "active", "queued", "failed", "done", "paused"];
@@ -555,7 +617,22 @@ const state = {
   settingsStatus: null,
   authStatus: null,
   speedtestBusy: false,
-  speedtestStatus: null
+  speedtestStatus: null,
+  libraryItems: [],
+  libraryMeta: null,
+  libraryLoaded: false,
+  libraryBusy: false,
+  libraryCoversBusy: false,
+  libQuery: "",
+  libStatus: null,
+  libCoverCache: new Map(),
+  libCoverLoading: new Set(),
+  libCoverTargets: new Map(),
+  libCoverQueue: [],
+  libCoverActive: 0,
+  libObserver: null,
+  libGen: 0,
+  uiModeBusy: false
 };
 
 function normalizeLang(lang) { return lang === "zh" || lang === "zh-Hans" ? "zh" : "en"; }
@@ -630,6 +707,9 @@ function authFailure() {
   if (state.thumbObserver) { state.thumbObserver.disconnect(); state.thumbObserver = null; }
   state.thumbHigh = [];
   state.thumbLow = [];
+  if (state.libObserver) { state.libObserver.disconnect(); state.libObserver = null; }
+  state.libCoverQueue = [];
+  state.libGen++;
   setAuthBanner({key: "authError"});
 }
 
@@ -1081,6 +1161,7 @@ function updateSelectionUI() {
   $("selectedCount").textContent = t("selectedCount", {n: state.selected.size});
   $("downloadSelected").disabled = state.selected.size === 0 || state.selectionBusy;
   $("clearSelection").disabled = state.selected.size === 0;
+  $("selectionBar").classList.toggle("has-selection", state.selected.size > 0);
 }
 
 function updateDynamicI18n() {
@@ -1098,7 +1179,7 @@ function updateDynamicI18n() {
   renderCfStatus();
   for (const card of state.cardByUrl.values()) {
     card.selectBtn.textContent = t(state.selected.has(card.video.url) ? "selected" : "select");
-    card.previewBtn.textContent = t("previewOpen");
+    card.previewBtn.textContent = previewLabel();
     card.downloadBtn.textContent = t("download");
   }
   for (const ref of state.rows.values()) {
@@ -1109,6 +1190,9 @@ function updateDynamicI18n() {
     ref.lastText.folder = t("openShort");
     ref.progress.setAttribute("aria-label", t("downloadProgress"));
   }
+  $("tabLibrary").textContent = t("tabLibrary");
+  if (state.libraryLoaded) renderLibrary();
+  else renderLibraryStatus();
 }
 
 function applyI18n() {
@@ -1139,6 +1223,31 @@ function initTheme() {
     }
   }
   applyTheme();
+}
+
+function isVideoMode() { return !(state.prefs && state.prefs.ui_mode === "lite"); }
+
+function previewLabel() { return isVideoMode() ? t("watch") : t("previewOpen"); }
+
+function applyUiMode() {
+  const lite = !isVideoMode();
+  document.documentElement.dataset.uiMode = lite ? "lite" : "video";
+  const toggle = $("uiModeToggle");
+  if (toggle) {
+    toggle.classList.toggle("active", lite);
+    toggle.setAttribute("aria-pressed", lite ? "true" : "false");
+  }
+  for (const card of state.cardByUrl.values()) card.previewBtn.textContent = previewLabel();
+}
+
+async function toggleUiMode() {
+  if (state.uiModeBusy) return;
+  state.uiModeBusy = true;
+  try {
+    await savePref("ui_mode", isVideoMode() ? "lite" : "video");
+  } finally {
+    state.uiModeBusy = false;
+  }
 }
 
 function updateSiteButtons() {
@@ -1275,7 +1384,7 @@ function buildVideoCard(video, site, gen) {
   if (video.duration) thumb.box.append(el("span", "duration", String(video.duration)));
   const title = el("h3", "video-title", String(video.title || video.url));
   const actions = el("div", "card-actions");
-  const previewBtn = el("button", "card-preview", t("previewOpen"));
+  const previewBtn = el("button", "card-preview", previewLabel());
   previewBtn.type = "button";
   const selectBtn = el("button", "card-select", t("select"));
   selectBtn.type = "button";
@@ -1287,8 +1396,9 @@ function buildVideoCard(video, site, gen) {
   root.append(thumb.box, title, actions);
   const card = {root, video, previewBtn, selectBtn, downloadBtn};
   const toggle = () => toggleSelect(card.video);
-  thumb.box.addEventListener("click", toggle);
-  title.addEventListener("click", toggle);
+  const activate = () => { if (isVideoMode()) previewBtn.click(); else toggleSelect(card.video); };
+  thumb.box.addEventListener("click", activate);
+  title.addEventListener("click", activate);
   selectBtn.addEventListener("click", toggle);
   previewBtn.addEventListener("click", async () => {
     if (previewBtn.disabled) return;
@@ -1486,6 +1596,12 @@ function handleDownloadAll() {
   });
 }
 
+function handleRetryAll() {
+  return runQueueRequest($("retryAll"), "/api/downloads/retry_all", {}, data => {
+    setDownloadsStatus({raw: t("retriedCount", {n: Number(data.retried) || 0})});
+  });
+}
+
 function handlePauseAll() {
   return runQueueRequest($("pauseAll"), "/api/downloads/pause_all", {}, data => {
     setDownloadsStatus({raw: t("pausedCount", {n: Number(data.count) || 0})});
@@ -1673,6 +1789,273 @@ async function runSpeedTest() {
   }
 }
 
+function libraryFilteredItems() {
+  const items = Array.isArray(state.libraryItems)
+    ? state.libraryItems.filter(item => item && typeof item.name === "string" && item.name)
+    : [];
+  const query = String(state.libQuery || "").trim().toLowerCase();
+  if (!query) return items;
+  return items.filter(item => {
+    const text = [item.title, item.name, item.site].map(value => typeof value === "string" ? value : "").join(" ").toLowerCase();
+    return text.includes(query);
+  });
+}
+
+function formatLibSize(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  if (value < 1024) return Math.round(value) + " B";
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = value;
+  let index = -1;
+  do { size /= 1024; index++; } while (size >= 1024 && index < units.length - 1);
+  return (size >= 100 ? size.toFixed(0) : size.toFixed(1)) + " " + units[index];
+}
+
+function renderLibraryStatus() {
+  const statusNode = $("libStatus");
+  if (statusNode) renderStatus(statusNode, state.libStatus);
+  const items = Array.isArray(state.libraryItems) ? state.libraryItems.filter(item => item && typeof item.name === "string" && item.name) : [];
+  const total = items.length;
+  const countsNode = $("libCounts");
+  if (countsNode) {
+    const parts = [];
+    if (state.libraryLoaded) {
+      const shown = libraryFilteredItems().length;
+      if (String(state.libQuery || "").trim() && shown !== total) parts.push(t("libraryShowing", {shown, total}));
+      else parts.push(t("librarySummary", {n: total}));
+      const missing = state.libraryMeta ? Number(state.libraryMeta.missingCovers) || 0 : 0;
+      if (missing > 0) parts.push(t("libraryMissingCovers", {n: missing}));
+    }
+    countsNode.textContent = parts.join(" · ");
+  }
+  const emptyNode = $("libEmpty");
+  if (emptyNode) emptyNode.hidden = !(state.libraryLoaded && total === 0);
+  const refreshBtn = $("libRefresh");
+  if (refreshBtn) refreshBtn.disabled = Boolean(state.libraryBusy);
+}
+
+function cacheLibCover(name, objectUrl) {
+  const existing = state.libCoverCache.get(name);
+  if (existing && existing !== objectUrl) URL.revokeObjectURL(existing);
+  state.libCoverCache.delete(name);
+  state.libCoverCache.set(name, objectUrl);
+  while (state.libCoverCache.size > LIB_COVER_CACHE_MAX) {
+    const oldestKey = state.libCoverCache.keys().next().value;
+    const oldestUrl = state.libCoverCache.get(oldestKey);
+    state.libCoverCache.delete(oldestKey);
+    URL.revokeObjectURL(oldestUrl);
+  }
+}
+
+function applyLibCoverTarget(name) {
+  const target = state.libCoverTargets.get(name);
+  const objectUrl = state.libCoverCache.get(name);
+  if (!target || !target.img || !objectUrl) return;
+  applyThumb(target.img, objectUrl);
+}
+
+function markLibCoverFailed(name) {
+  const target = state.libCoverTargets.get(name);
+  if (target && target.img) markThumbFailed(target.img);
+}
+
+async function runLibCoverTask(name) {
+  if (!state.token || state.authStopped) return;
+  const response = await fetch("/api/library/cover", {
+    method: "POST", cache: "no-store", credentials: "omit",
+    headers: {"Authorization": "Bearer " + state.token, "Content-Type": "application/json"},
+    body: JSON.stringify({name})
+  });
+  if (response.status === 401) { authFailure(); markLibCoverFailed(name); return; }
+  if (!response.ok) { markLibCoverFailed(name); return; }
+  const blob = await response.blob();
+  if (!blob || !blob.size) { markLibCoverFailed(name); return; }
+  const objectUrl = URL.createObjectURL(blob);
+  cacheLibCover(name, objectUrl);
+  applyLibCoverTarget(name);
+}
+
+function drainLibCovers() {
+  while (state.libCoverActive < LIB_COVER_CONCURRENCY) {
+    if (!state.libCoverQueue.length) return;
+    const name = state.libCoverQueue.shift();
+    if (state.libCoverCache.has(name)) { applyLibCoverTarget(name); continue; }
+    if (state.libCoverLoading.has(name)) continue;
+    state.libCoverLoading.add(name);
+    state.libCoverActive++;
+    runLibCoverTask(name).catch(() => {}).finally(() => {
+      state.libCoverActive--;
+      state.libCoverLoading.delete(name);
+      drainLibCovers();
+    });
+  }
+}
+
+function loadLibraryCover(name, img, box) {
+  if (!name) return;
+  if (state.libCoverCache.has(name)) {
+    applyThumb(img, state.libCoverCache.get(name));
+    return;
+  }
+  if (box && img) state.libCoverTargets.set(name, {img, box});
+  if (state.libCoverLoading.has(name)) return;
+  if (!state.libCoverQueue.includes(name)) state.libCoverQueue.push(name);
+  drainLibCovers();
+}
+
+function handleLibIntersections(entries, observer) {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    observer.unobserve(entry.target);
+    const img = entry.target;
+    if (img.dataset.libGen !== String(state.libGen)) continue;
+    const name = img.dataset.libCover || "";
+    if (!name) continue;
+    loadLibraryCover(name, img, img.parentElement);
+  }
+}
+
+function buildLibraryCard(item) {
+  const name = String(item.name);
+  const root = el("article", "video-card lib-card");
+  root.dataset.name = name;
+  const thumb = buildThumbBox("video-thumb");
+  const title = el("h3", "video-title", String(item.title || item.stem || name));
+  const metaParts = [];
+  if (item.site) metaParts.push(String(item.site));
+  if (item.resolution) metaParts.push(String(item.resolution));
+  const sizeText = formatLibSize(item.size);
+  if (sizeText) metaParts.push(sizeText);
+  const meta = el("p", "dl-meta lib-meta", metaParts.join(" · "));
+  const actions = el("div", "card-actions");
+  const playBtn = el("button", "lib-play primary", t("libraryPlay"));
+  playBtn.type = "button";
+  const folderBtn = el("button", "lib-folder", t("openFolder"));
+  folderBtn.type = "button";
+  folderBtn.hidden = !hasBridge("open_folder");
+  actions.append(playBtn, folderBtn);
+  root.append(thumb.box, title, meta, actions);
+  playBtn.addEventListener("click", async () => {
+    if (playBtn.disabled) return;
+    playBtn.disabled = true;
+    try {
+      await api("/api/library/open", {name: item.name});
+    } catch (error) {
+      if (!error.auth) {
+        state.libStatus = {raw: error.message};
+        renderLibraryStatus();
+      }
+    } finally {
+      playBtn.disabled = false;
+    }
+  });
+  folderBtn.addEventListener("click", () => {
+    try {
+      const result = window.pywebview.api.open_folder();
+      if (result && typeof result.catch === "function") {
+        result.catch(error => {
+          state.libStatus = {raw: error && error.message ? error.message : t("openFolderFailed")};
+          renderLibraryStatus();
+        });
+      }
+    } catch (error) {
+      state.libStatus = {raw: error && error.message ? error.message : t("openFolderFailed")};
+      renderLibraryStatus();
+    }
+  });
+  if (item.has_cover) {
+    state.libCoverTargets.set(name, {img: thumb.img, box: thumb.box});
+    if (state.libCoverCache.has(name)) {
+      applyThumb(thumb.img, state.libCoverCache.get(name));
+    } else {
+      thumb.img.dataset.libCover = name;
+      thumb.img.dataset.libGen = String(state.libGen);
+      if (state.libObserver) state.libObserver.observe(thumb.img);
+      else loadLibraryCover(name, thumb.img, thumb.box);
+    }
+  } else {
+    markThumbFailed(thumb.img);
+  }
+  return root;
+}
+
+function renderLibrary() {
+  state.libGen++;
+  if (state.libObserver) { state.libObserver.disconnect(); state.libObserver = null; }
+  if (typeof IntersectionObserver === "function" && !state.authStopped) {
+    state.libObserver = new IntersectionObserver(handleLibIntersections, {root: null, rootMargin: "200px", threshold: 0.01});
+  }
+  state.libCoverTargets = new Map();
+  const items = libraryFilteredItems();
+  const frag = document.createDocumentFragment();
+  for (const item of items) frag.append(buildLibraryCard(item));
+  $("libGrid").replaceChildren(frag);
+  if (state.libraryLoaded && state.libraryItems.length > 0 && items.length === 0) state.libStatus = {key: "libraryNoMatch"};
+  else if (state.libStatus && state.libStatus.key === "libraryNoMatch") state.libStatus = null;
+  renderLibraryStatus();
+}
+
+async function loadLibrary() {
+  if (state.libraryBusy) return;
+  if (!state.token || state.authStopped) return;
+  state.libraryBusy = true;
+  state.libStatus = {key: "libraryLoading"};
+  renderLibraryStatus();
+  try {
+    const data = await api("/api/library", {});
+    state.libraryItems = Array.isArray(data.items) ? data.items : [];
+    state.libraryLoaded = true;
+    state.libraryMeta = {
+      dest: typeof data.dest === "string" ? data.dest : "",
+      indexPath: typeof data.index_path === "string" ? data.index_path : "",
+      missingCovers: Number(data.missing_covers) || 0,
+      coverSources: Number(data.cover_sources) || 0
+    };
+    state.libStatus = null;
+    state.libraryBusy = false;
+    renderLibrary();
+    if ((Number(data.missing_covers) || 0) > 0 && (Number(data.cover_sources) || 0) > 0) fetchLibraryCovers();
+  } catch (error) {
+    if (!error.auth) state.libStatus = {raw: error.message};
+    renderLibraryStatus();
+  } finally {
+    state.libraryBusy = false;
+    renderLibraryStatus();
+  }
+}
+
+async function fetchLibraryCovers() {
+  if (state.libraryCoversBusy) return;
+  if (!state.token || state.authStopped) return;
+  state.libraryCoversBusy = true;
+  state.libStatus = {key: "libraryCoversWorking"};
+  renderLibraryStatus();
+  try {
+    const data = await api("/api/library/covers", {});
+    state.libraryItems = Array.isArray(data.items) ? data.items : [];
+    state.libraryMeta = {
+      dest: typeof data.dest === "string" ? data.dest : "",
+      indexPath: typeof data.index_path === "string" ? data.index_path : "",
+      missingCovers: Number(data.missing_covers) || 0,
+      coverSources: Number(data.cover_sources) || 0
+    };
+    state.libStatus = {
+      key: "libraryCoversSummary",
+      vars: {downloaded: Number(data.downloaded) || 0, failed: Number(data.failed) || 0}
+    };
+    renderLibrary();
+  } catch (error) {
+    if (!error.auth) {
+      state.libStatus = {raw: error.message};
+      renderLibraryStatus();
+    }
+  } finally {
+    state.libraryCoversBusy = false;
+    renderLibraryStatus();
+  }
+}
+
 function renderProxyStatus() {
   const node = $("proxyStatus");
   if (!node) return;
@@ -1768,6 +2151,7 @@ async function savePref(key, value) {
       if (normalized !== state.lang) { state.lang = normalized; applyI18n(); }
     }
     applyTheme();
+    applyUiMode();
     syncPrefInputsField(key);
     renderProxyStatus();
     renderCfStatus();
@@ -1916,10 +2300,12 @@ function setupDesktopBridge() {
   for (const ref of state.rows.values()) {
     if (ref.item) patchDownloadRow(ref, ref.item);
   }
+  for (const btn of $("libGrid").querySelectorAll(".lib-folder")) btn.hidden = !hasBridge("open_folder");
+  if (state.libraryLoaded) renderLibrary();
 }
 
 function switchTab(name) {
-  if (name !== "browse" && name !== "downloads" && name !== "settings") name = "browse";
+  if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "settings") name = "browse";
   for (const btn of document.querySelectorAll(".tab-btn")) {
     const on = btn.dataset.tab === name;
     btn.classList.toggle("active", on);
@@ -1928,13 +2314,16 @@ function switchTab(name) {
   }
   $("viewBrowse").hidden = name !== "browse";
   $("viewDownloads").hidden = name !== "downloads";
+  $("viewLibrary").hidden = name !== "library";
   $("viewSettings").hidden = name !== "settings";
   if (name === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
+  if (name === "library" && state.token && !state.authStopped && !state.libraryBusy) loadLibrary();
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
 }
 
 function bindEvents() {
   for (const btn of document.querySelectorAll(".tab-btn")) btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  $("uiModeToggle").addEventListener("click", toggleUiMode);
   $("searchForm").addEventListener("submit", event => { event.preventDefault(); submitSearch(); });
   $("prevPage").addEventListener("click", () => {
     if (state.base && !state.pageLoading && state.page > 1) loadPage(state.page - 1);
@@ -1954,6 +2343,7 @@ function bindEvents() {
   });
   $("speedSelect").addEventListener("change", () => savePref("speed_limit_mbps", Number($("speedSelect").value)));
   $("downloadAll").addEventListener("click", handleDownloadAll);
+  $("retryAll").addEventListener("click", handleRetryAll);
   $("pauseAll").addEventListener("click", handlePauseAll);
   $("cancelAll").addEventListener("click", handleCancelAll);
   $("clearList").addEventListener("click", handleClearList);
@@ -1975,6 +2365,11 @@ function bindEvents() {
     state.dlQuery = "";
     applyDownloadFilter();
   });
+  $("libSearch").addEventListener("input", () => {
+    state.libQuery = $("libSearch").value;
+    renderLibrary();
+  });
+  $("libRefresh").addEventListener("click", () => { if (!state.libraryBusy) loadLibrary(); });
   $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
   $("prefResolution").addEventListener("change", () => savePref("resolution", $("prefResolution").value));
   $("saveWorkers").addEventListener("click", saveWorkersPref);
@@ -2021,6 +2416,7 @@ async function boot() {
     buildLanguageSelect();
     applyI18n();
     applyTheme();
+    applyUiMode();
     buildSiteButtons();
     syncPrefInputs();
     setupDesktopBridge();

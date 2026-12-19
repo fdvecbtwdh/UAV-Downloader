@@ -146,6 +146,37 @@ def set_ui_lang(code):
         pass
 
 
+VALID_UI_MODES = {'video', 'lite'}
+
+
+def get_ui_mode():
+    """Return the persisted desktop UI style: 'video' (default) or 'lite'."""
+    try:
+        mode = _load_prefs().get('ui_mode')
+    except Exception:
+        return 'video'
+    if isinstance(mode, str):
+        mode = mode.strip().lower()
+        if mode in VALID_UI_MODES:
+            return mode
+    return 'video'
+
+
+def set_ui_mode(value):
+    """Persist the desktop UI style without disturbing other preferences."""
+    mode = str(value or '').strip().lower()
+    if mode not in VALID_UI_MODES:
+        mode = 'video'
+    try:
+        with _prefs_lock:
+            prefs = _load_prefs()
+            prefs['ui_mode'] = mode
+            _save_prefs(prefs)
+    except Exception:
+        pass
+    return mode
+
+
 def get_resolution_pref():
     pref = _load_prefs().get('resolution')
     if isinstance(pref, str):

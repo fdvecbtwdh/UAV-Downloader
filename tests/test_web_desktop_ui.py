@@ -37,6 +37,9 @@ def test_html_shell_and_asset_links():
         'id="dlNoMatches"', 'id="dlFooter"', 'id="cntAll"',
         'id="cntActive"', 'id="cntQueued"', 'id="cntFailed"',
         'id="cntDone"', 'id="cntPaused"', 'id="speedTest"', 'id="speedLatency"',
+        'id="tabLibrary"', 'id="viewLibrary"', 'id="libSearch"', 'id="libRefresh"',
+        'id="libStatus"', 'id="libCounts"', 'id="libEmpty"', 'id="libGrid"',
+        'id="uiModeToggle"', 'id="selectionBar"',
     ):
         assert marker in HTML, marker
 
@@ -113,7 +116,8 @@ def test_js_uses_contract_endpoints():
         '/api/downloads/export', '/api/downloads/import_text',
         '/api/downloads/import_file', '/api/downloads/local_subtitles',
         '/api/cf', '/api/cf/get', '/api/cf/save', '/api/cf/clear',
-        '/api/speedtest', '/api/open_url',
+        '/api/speedtest', '/api/open_url', '/api/downloads/retry_all',
+        '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
     ):
         assert f'"{path}"' in JS, path
 
@@ -147,6 +151,65 @@ def test_speedtest_feature_wired():
     assert boot_src.count('runSpeedTest();') == 1
     assert 'await runSpeedTest()' not in boot_src
     assert boot_src.index('/api/bootstrap') < boot_src.index('runSpeedTest();')
+
+
+def test_library_tab_wiring():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('tabLibrary', 'Library', '库存'),
+        ('libraryLabel', 'Library', '库存'),
+        ('librarySearchPlaceholder', 'Search library…', '搜索库存…'),
+        ('libraryRefresh', 'Refresh', '刷新库存'),
+        ('libraryEmpty', 'No downloaded videos yet.', '库存里还没有视频。'),
+        ('libraryLoading', 'Loading library…', '正在读取库存…'),
+        ('libraryCoversWorking', 'Downloading missing covers…', '正在补全封面…'),
+        ('librarySummary', '{n} video(s)', '共 {n} 个视频'),
+        ('libraryMissingCovers', '{n} missing cover(s)', '缺 {n} 张封面'),
+        ('libraryCoversSummary', 'Covers updated: {downloaded} downloaded, {failed} failed', '封面补全完成：下载 {downloaded} 张，失败 {failed} 张'),
+        ('libraryNoMatch', 'No videos match the search.', '没有符合条件的视频。'),
+        ('libraryPlay', 'Play', '播放'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+    assert tables['zh']['tabLibrary'] == '库存'
+    assert tables['zh']['libraryPlay'] == '播放'
+    tab_btn = re.search(r'<button[^>]*\bid="tabLibrary"[^>]*>', HTML)
+    assert tab_btn, 'tabLibrary button missing'
+    tag = tab_btn.group(0)
+    assert 'class="tab-btn"' in tag and 'role="tab"' in tag and 'data-tab="library"' in tag
+    assert 'aria-controls="viewLibrary"' in tag and 'data-i18n="tabLibrary"' in tag
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 4
+    assert HTML.index('id="tabDownloads"') < HTML.index('id="tabLibrary"') < HTML.index('id="tabSettings"')
+    assert HTML.index('id="viewDownloads"') < HTML.index('id="viewLibrary"') < HTML.index('id="viewSettings"')
+    assert 'name !== "library"' in JS
+    assert '$("viewLibrary").hidden = name !== "library"' in JS
+    assert 'if (name === "library" && state.token && !state.authStopped && !state.libraryBusy) loadLibrary();' in JS
+    for needle in (
+        'async function loadLibrary()',
+        'async function fetchLibraryCovers()',
+        'function renderLibrary()',
+        'function renderLibraryStatus()',
+        'function loadLibraryCover(',
+        'api("/api/library", {})',
+        'api("/api/library/covers", {})',
+        'api("/api/library/open", {name: item.name})',
+        '"/api/library/cover"',
+        'item.has_cover',
+        't("libraryPlay")',
+        't("openFolder")',
+        't("tabLibrary")',
+        'libObserver',
+        'IntersectionObserver',
+        'state.libCoverCache',
+    ):
+        assert needle in JS, needle
+    load_src = JS.split('async function loadLibrary()', 1)[1].split('async function fetchLibraryCovers()', 1)[0]
+    assert 'missing_covers' in load_src and 'cover_sources' in load_src
+    assert 'if ((Number(data.missing_covers) || 0) > 0 && (Number(data.cover_sources) || 0) > 0) fetchLibraryCovers();' in load_src
+    assert 'state.libraryBusy = true' in load_src
+    assert '$("libSearch").addEventListener("input"' in JS
+    assert '$("libRefresh").addEventListener("click"' in JS
+    assert 'hasBridge("open_folder")' in JS
 
 
 def test_legacy_download_features_wired():
@@ -214,8 +277,67 @@ def test_card_preview_button_opens_supported_site_page():
     assert '/api/open_url' in snippet and 'video.url' in snippet
     # The preview button is created per card and refreshed with the language.
     assert 'actions.append(previewBtn, selectBtn, downloadBtn)' in JS
-    assert 'card.previewBtn.textContent = t("previewOpen")' in JS
+    assert 'function previewLabel()' in JS
+    assert 'card.previewBtn.textContent = previewLabel()' in JS
+
+
+def test_video_mode_and_low_traffic_mode_wired():
+    toggle = re.search(r'<button[^>]*\bid="uiModeToggle"[^>]*>', HTML)
+    assert toggle, 'uiModeToggle button missing'
+    toggle_tag = toggle.group(0)
+    for attr in ('id="uiModeToggle"', 'aria-pressed="false"', 'class="mode-toggle"', 'data-i18n="lowTrafficMode"'):
+        assert attr in toggle_tag, attr
+    assert 'class="header-controls"' in HTML
+    # The browse page stays a plain video-site grid: no hero banner.
+    assert 'id="hero"' not in HTML and 'class="hero' not in HTML
+    assert 'renderHero' not in JS and 'heroVideo' not in JS
+    assert HTML.index('id="viewBrowse"') < HTML.index('class="panel browse-controls"')
+    assert re.search(r'<div[^>]*\bclass="selection-bar"[^>]*\bid="selectionBar"[^>]*>', HTML)
+
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('lowTrafficMode', 'Low-traffic mode', '低流量模式'),
+        ('watch', '▶ Watch', '▶ 观看'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+
+    for needle in (
+        'function isVideoMode()',
+        'function applyUiMode()',
+        'document.documentElement.dataset.uiMode',
+        'function previewLabel()',
+        '$("uiModeToggle").addEventListener("click"',
+        'savePref("ui_mode", isVideoMode() ? "lite" : "video")',
+        '$("selectionBar").classList.toggle("has-selection"',
+        'if (isVideoMode()) previewBtn.click(); else toggleSelect(card.video);',
+    ):
+        assert needle in JS, needle
+
+    assert 'html:not([data-ui-mode="lite"])' in CSS
+    assert '.selection-bar.has-selection{' in CSS
+    assert 'position:fixed' in CSS.split('.selection-bar.has-selection{', 1)[1].split('}', 1)[0]
+    card_preview_rule = re.search(r'\.card-preview\{([^}]*)\}', CSS)
+    assert card_preview_rule and 'grid-column:1/-1' in card_preview_rule.group(1)
+
+    boot_src = JS.split('async function boot() {', 1)[1].split('\n}', 1)[0]
+    assert 'applyUiMode();' in boot_src
+    assert boot_src.index('applyTheme();') < boot_src.index('applyUiMode();')
+    save_pref_src = JS.split('async function savePref(key, value) {', 1)[1].split('\n}', 1)[0]
+    assert 'applyUiMode();' in save_pref_src
 
 
 def build_endpoint_used(path):
     return ('"' + path + '"') in JS
+
+
+def test_retry_all_button_wired_to_backend():
+    assert 'id="retryAll"' in HTML
+    assert '"/api/downloads/retry_all"' in JS
+    assert 'function handleRetryAll()' in JS
+    assert '$("retryAll").addEventListener("click", handleRetryAll)' in JS
+    assert 't("retriedCount"' in JS
+    tables = _i18n_tables()
+    assert tables['en']['retryAll'] == 'Retry all'
+    assert tables['zh']['retryAll'] == '全部重试'
+    assert tables['en']['retriedCount'] and tables['zh']['retriedCount']

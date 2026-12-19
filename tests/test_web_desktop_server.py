@@ -36,7 +36,7 @@ SNAPSHOT_KEYS = {
 PREF_KEYS = {
     'dest', 'resolution', 'max_workers', 'concurrency',
     'fast_engine', 'fast_connections', 'filename_template',
-    'theme', 'subtitle', 'recognition_quality', 'filename_mode',
+    'theme', 'ui_mode', 'subtitle', 'recognition_quality', 'filename_mode',
     'speed_limit_mbps', 'auto_retry_count', 'minimum_free_gb',
     'notify_on_complete', 'proxy_url', 'proxy_mode',
     'system_proxy_status', 'system_proxy_url',
@@ -53,6 +53,7 @@ def expected_prefs(dest, **overrides):
         'fast_connections': 24,
         'filename_template': '{title}',
         'theme': 'system',
+        'ui_mode': 'video',
         'subtitle': 'none',
         'recognition_quality': 'auto',
         'filename_mode': 'full-title',
@@ -72,7 +73,7 @@ def expected_prefs(dest, **overrides):
 def assert_pref_types(prefs):
     assert set(prefs) == PREF_KEYS
     for key in (
-            'dest', 'resolution', 'filename_template', 'theme', 'subtitle',
+            'dest', 'resolution', 'filename_template', 'theme', 'ui_mode', 'subtitle',
             'recognition_quality', 'filename_mode', 'proxy_url', 'proxy_mode',
             'system_proxy_status', 'system_proxy_url'):
         assert isinstance(prefs[key], str), (key, prefs[key])
@@ -99,6 +100,7 @@ def isolate_prefs(monkeypatch, tmp_path):
         'filename_template': '{title}',
         'speed_limit': 0.0,
         'theme': 'system',
+        'ui_mode': 'video',
         'subtitle': 'none',
         'recognition_quality': 'auto',
         'filename_mode': 'full-title',
@@ -191,6 +193,16 @@ def isolate_prefs(monkeypatch, tmp_path):
     def set_theme(value):
         calls.append(('theme', value))
         state['theme'] = value
+        return value
+
+    def get_ui_mode():
+        return state['ui_mode']
+
+    def set_ui_mode(value):
+        calls.append(('ui_mode', value))
+        if value not in config.VALID_UI_MODES:
+            raise ValueError('Invalid UI mode')
+        state['ui_mode'] = value
         return value
 
     def get_subtitle_pref():
@@ -327,6 +339,8 @@ def isolate_prefs(monkeypatch, tmp_path):
     monkeypatch.setattr(config, 'set_speed_limit_mbps', set_speed_limit_mbps)
     monkeypatch.setattr(config, 'get_theme', get_theme)
     monkeypatch.setattr(config, 'set_theme', set_theme)
+    monkeypatch.setattr(config, 'get_ui_mode', get_ui_mode)
+    monkeypatch.setattr(config, 'set_ui_mode', set_ui_mode)
     monkeypatch.setattr(config, 'get_subtitle_pref', get_subtitle_pref)
     monkeypatch.setattr(config, 'set_subtitle_pref', set_subtitle_pref)
     monkeypatch.setattr(config, 'get_recognition_quality', get_recognition_quality)
@@ -2401,3 +2415,110 @@ def test_open_url_route_rejects_unsupported_urls_without_launching_browser(
         status_bad, _, _ = http_request(base, '/api/open_url', {'url': bad})
         assert status_bad == 400, bad
     assert browser_calls == [(good, 2)]
+
+
+# ── /api/downloads/retry_all ───────────────────────────────────────────────
+def test_downloads_retry_all_requeues_unfinished_and_subtitle_failed(
+        service_factory, server_factory):
+    unfinished = FakeItem('https://jable.tv/videos/retry-wait/', state='未完成')
+    unfinished.error = 'old error'
+    unfinished.progress = 37
+    unfinished.auto_requeues = 2
+    unfinished.retry_count = 3
+    blocked = FakeItem('https://jable.tv/videos/retry-blocked/',
+                       state='封鎖/解析失敗')
+    paused = FakeItem('https://jable.tv/videos/retry-paused/', state='已暫停')
+    cancelled = FakeItem('https://jable.tv/videos/retry-cancelled/', state='已取消')
+    sub_failed = FakeItem('https://jable.tv/videos/retry-subtitle/', state='已下載')
+    sub_failed.error = '字幕失敗：Unable to download subtitle component: ReadTimeout（視頻已保留）'
+    sub_failed.progress = 100
+    clean_done = FakeItem('https://jable.tv/videos/clean-done/', state='已下載')
+    no_speech = FakeItem('https://jable.tv/videos/no-speech/', state='未偵測到日語語音')
+    running = FakeItem('https://jable.tv/videos/running/', state='下載中')
+    preparing = FakeItem('https://jable.tv/videos/preparing/', state='準備中')
+    waiting = FakeItem('https://jable.tv/videos/waiting/', state='等待中')
+    scheduled = FakeItem('https://jable.tv/videos/scheduled/', state='已排程')
+    local = FakeItem('C:/videos/local.mp4', state='未完成')
+    local.local = True
+    items = [unfinished, blocked, paused, cancelled, sub_failed, clean_done,
+             no_speech, running, preparing, waiting, scheduled, local]
+    manager = FakeManager(items)
+    base, _srv, svc, _mgr = start_api(
+        service_factory, server_factory, manager=manager)
+
+    status, _headers, body = http_request(base, '/api/downloads/retry_all', {})
+    assert status == 200
+    data = json_payload(body)
+    assert set(data) == {'downloads', 'retried'}
+    expected = {
+        'https://jable.tv/videos/retry-wait/',
+        'https://jable.tv/videos/retry-blocked/',
+        'https://jable.tv/videos/retry-paused/',
+        'https://jable.tv/videos/retry-cancelled/',
+        'https://jable.tv/videos/retry-subtitle/',
+    }
+    assert data['retried'] == len(expected)
+    touched = {call[1] for call in manager.calls
+               if call[0] in ('enqueue', 'restart')}
+    assert touched == expected
+    assert ('save_csv', str(svc._csv_path)) in manager.calls
+    # Retried rows are reset like a single-item retry (error note cleared).
+    assert unfinished.progress == 0 and unfinished.error == ''
+    assert unfinished.auto_requeues == 0 and unfinished.retry_count == 0
+    assert sub_failed.error == '' and sub_failed.progress == 0
+    # Cleanly completed, active, queued and local rows are left alone.
+    untouched = {
+        'https://jable.tv/videos/clean-done/',
+        'https://jable.tv/videos/no-speech/',
+        'https://jable.tv/videos/running/',
+        'https://jable.tv/videos/preparing/',
+        'https://jable.tv/videos/waiting/',
+        'https://jable.tv/videos/scheduled/',
+        'C:/videos/local.mp4',
+    }
+    assert not (touched & untouched)
+    assert clean_done.error == ''
+    urls = {row['url'] for row in data['downloads']['items']}
+    assert expected <= urls
+
+
+def test_downloads_retry_all_counts_only_accepted_enqueues(
+        service_factory, server_factory):
+    item = FakeItem('https://jable.tv/videos/rejected/', state='未完成')
+    manager = FakeManager([item])
+    manager.enqueue_result = False
+    base, _srv, _svc, _mgr = start_api(
+        service_factory, server_factory, manager=manager)
+    status, _headers, body = http_request(base, '/api/downloads/retry_all', {})
+    assert status == 200
+    assert json_payload(body)['retried'] == 0
+    assert http_request(base, '/api/downloads/retry_all',
+                        {'extra': 1})[0] == 400
+    assert http_request(base, '/api/downloads/retry_all',
+                        {}, auth=False)[0] == 401
+
+
+def test_ui_mode_pref_default_video_and_lite_round_trip(
+        service_factory, server_factory, isolate_prefs):
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+    calls = isolate_prefs.calls
+    assert http_request(base, '/api/prefs', {})[0] == 400
+    status, _headers, body = http_request(base, '/api/prefs', {'theme': 'dark'})
+    assert status == 200
+    assert json_payload(body)['prefs']['ui_mode'] == 'video'
+
+    status, _headers, body = http_request(
+        base, '/api/prefs', {'ui_mode': 'lite'})
+    assert status == 200
+    assert json_payload(body)['prefs']['ui_mode'] == 'lite'
+    assert ('ui_mode', 'lite') in calls
+    assert isolate_prefs.state['ui_mode'] == 'lite'
+
+    status, _headers, body = http_request(
+        base, '/api/prefs', {'ui_mode': 'video'})
+    assert status == 200
+    assert json_payload(body)['prefs']['ui_mode'] == 'video'
+
+    for bad in ('bogus', '', 1, None, True, ['lite']):
+        assert http_request(base, '/api/prefs', {'ui_mode': bad})[0] == 400
+    assert isolate_prefs.state['ui_mode'] == 'video'

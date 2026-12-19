@@ -599,8 +599,17 @@ class SiteHuangguo(M3U8Crawler):
             headers.update({'x-cdn-auth': cdn['auth'], 'x-cdn-app': cdn['app']})
         return headers
 
-    def _media_get(self, url, timeout=20, stream=False):
+    def _media_get(self, url, timeout=20, stream=False, extra_headers=None):
         options = {'stream': True} if stream else {}
+        if extra_headers:
+            base_headers = self._media_headers
+
+            def header_factory(target):
+                headers = dict(base_headers(target))
+                headers.update(extra_headers)
+                return headers
+
+            return _get(url, header_factory=header_factory, timeout=timeout, **options)
         return _get(url, header_factory=self._media_headers, timeout=timeout, **options)
 
     def _load_m3u8(self, url):

@@ -23,6 +23,8 @@ uv.lock
 
 # local maintenance guide (machine-specific paths — auto-loads locally, don't publish)
 CLAUDE.md
+# local Windows launcher (contains this machine's Python path)
+UAV-Browser.cmd
 # local tooling / runtime junk
 .claude/
 .wrangler/

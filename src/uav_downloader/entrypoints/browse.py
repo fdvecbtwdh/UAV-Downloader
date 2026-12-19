@@ -4,6 +4,7 @@
 
 import ctypes
 import multiprocessing
+import os
 import sys
 
 if __name__ == '__main__':
@@ -34,13 +35,22 @@ except Exception:
 from uav_downloader.cli.args import av_recommand, get_parser
 from uav_downloader import sites as M3U8Sites
 
-# Use modern CustomTkinter GUI by default; fall back to basic tkinter if unavailable
-try:
-    from uav_downloader.apps.browse import gui_modern_main as _gui_main
-    _USE_MODERN = True
-except ImportError:
-    from uav_downloader.legacy.gui import gui_main as _gui_main
-    _USE_MODERN = False
+
+def _run_tk(url_arg: str, output: str) -> int:
+    """Legacy CustomTkinter GUI (``--ui tk`` and web-shell fallback)."""
+    try:
+        from uav_downloader.apps.browse import gui_modern_main as gui_main
+    except ImportError:
+        from uav_downloader.legacy.gui import gui_main
+    gui_main(url_arg, output)
+    return 0
+
+
+def _run_web(url_arg: str, output: str, mode: str | None) -> int:
+    """HTML frontend in a pywebview window (or the system browser)."""
+    from uav_downloader.web import desktop
+    return int(desktop.run(url_arg, output, mode=mode or 'auto') or 0)
+
 
 def main():
     url_arg = ""
@@ -56,13 +66,20 @@ def main():
         result = M3U8Sites.consoles_main(
             url_arg, args.output, args.max_workers_per_video)
         return 0 if result is None else int(result)
-    elif _USE_MODERN:
-        _gui_main(url_arg, args.output)
-    else:
-        from uav_downloader.legacy.gui import gui_main
-        gui_main(url_arg, args.output)
 
-    return 0
+    # The HTML (pywebview) frontend is the default.  Tk remains available via
+    # --ui tk / UAV_BROWSER_UI=tk and as a safety net if the web shell fails.
+    ui = getattr(args, 'ui', None) or os.environ.get('UAV_BROWSER_UI', 'web')
+    if ui == 'tk':
+        return _run_tk(url_arg, args.output)
+
+    mode = getattr(args, 'mode', None)
+    try:
+        return _run_web(url_arg, args.output, mode)
+    except Exception as exc:
+        print(f'Web UI unavailable ({exc}); falling back to the Tk UI.',
+              file=sys.stderr, flush=True)
+        return _run_tk(url_arg, args.output)
 
 
 if __name__ == "__main__":

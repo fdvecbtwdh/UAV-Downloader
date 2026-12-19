@@ -1,0 +1,1136 @@
+"""Backend service used by the HTML desktop UI.
+
+The desktop GUI is hosted in pywebview and talks to this service through a
+small local HTTP server (``desktop_server``).  This module deliberately keeps
+all Tk/CustomTkinter widget work out of the request path and reuses the
+existing download manager, site adapters and localization helpers.
+"""
+from __future__ import annotations
+
+import collections
+import csv
+import io
+import json
+import math
+import os
+import re
+import tempfile
+import threading
+from urllib.parse import quote, unquote, urlsplit
+
+from uav_downloader import sites as M3U8Sites
+from uav_downloader.apps import browse as browse_module
+from uav_downloader.apps.browse import (
+    CSV_PATH,
+    ERR_BLOCKED,
+    SITES,
+    DownloadManager,
+    _download_row_action,
+    _visible_window,
+    fetch_page_data,
+)
+from uav_downloader.apps.downloads import (
+    ACTIVE_STATES,
+    DONE_STATES,
+    FAILED_STATES,
+    PAUSED_STATES,
+    QUEUED_STATES,
+    TERMINAL_STATES,
+    export_items,
+    extract_urls,
+    load_url_file,
+    next_schedule_epoch,
+    site_name,
+)
+from uav_downloader.core import config
+from uav_downloader.i18n import sites as site_i18n
+from uav_downloader.i18n.locales import (
+    LANGUAGES,
+    T,
+    get_lang,
+    set_lang,
+    state_label,
+)
+from uav_downloader.sites.base import MirrorsBlockedError
+from uav_downloader.sites.hanime1 import Hanime1Browser
+from uav_downloader.sites.huangguo import HuangguoBrowser
+from uav_downloader.sites.supjav import SupJavBrowser
+
+
+_LANGUAGE_CODES = {code for code, _name in LANGUAGES}
+_FEATURED_SITE_KEYS = ('JableTV', 'MissAV', 'SupJav', 'Hanime1', 'Huangguo')
+_BASE_HOSTS = (
+    'jable.tv', 'fs1.app', 'jablet.com', 'jablet.tv',
+    'missav.ai', 'missav.ws', 'missav.live', 'missav123.com',
+    'supjav.com', 'hanime1.me', 'huangguoai.com',
+)
+_ALLOWED_BASE_HOSTS = frozenset(
+    {host for host in _BASE_HOSTS} |
+    {'www.' + host for host in _BASE_HOSTS} |
+    {'www.hanime1.me', 'www.huangguoai.com'}
+)
+_MAX_THUMB_ALLOW = 5000
+_MAX_VIDEO_ITEMS = 500
+_PREF_KEYS = frozenset({
+    'dest', 'resolution', 'max_workers', 'concurrency', 'lang',
+    'fast_engine', 'fast_connections',
+    'theme', 'subtitle', 'recognition_quality', 'filename_mode',
+    'filename_template', 'speed_limit_mbps', 'auto_retry_count',
+    'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
+})
+_VALID_THEMES = frozenset({'system', 'light', 'dark'})
+_CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
+_DEFAULT_CSV_PATH = CSV_PATH
+
+
+def _manager_count(manager, name: str) -> int:
+    """Read active/pending counts from either a property or a method."""
+    try:
+        value = getattr(manager, name, 0)
+    except Exception:
+        return 0
+    if callable(value):
+        try:
+            value = value()
+        except Exception:
+            return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _error_text(item) -> str:
+    """Localize a download error the same way the Tk download row does."""
+    error = str(getattr(item, 'error', '') or '')
+    state = str(getattr(item, 'state', '') or '')
+    error_code = str(getattr(item, 'error_code', '') or '')
+    text = ''
+    if error and state in ('未完成', '封鎖/解析失敗', '已下載', '下載中'):
+        if error == ERR_BLOCKED:
+            text = T('blocked_vpn_hint')
+        elif error_code:
+            text = T(f'problem_{error_code}')
+            if error and error not in text:
+                text = f'{text} · {error}'
+        else:
+            text = error
+    text = str(text).replace('\r\n', ' ').replace('\r', ' ').replace('\n', ' ').strip()
+    if len(text) > 200:
+        text = text[:197] + '...'
+    return text
+
+
+class DesktopService:
+    """Thread-safe-ish facade over the existing download manager and sites."""
+
+    def __init__(self, dest: str = '', lang: str | None = None, *,
+                 csv_path: str | None = None, manager=None):
+        try:
+            config.load_cf_overrides()
+        except Exception:
+            pass
+        requested_lang = lang or config.get_ui_lang() or 'en'
+        set_lang(requested_lang if requested_lang in _LANGUAGE_CODES else 'en')
+
+        stored_dest = ''
+        try:
+            stored_dest = config.get_download_directory()
+        except Exception:
+            stored_dest = ''
+        if dest in ('', 'download') and stored_dest:
+            self.dest = stored_dest
+        else:
+            self.dest = dest or 'download'
+
+        if csv_path:
+            self._csv_path = csv_path
+        elif CSV_PATH != _DEFAULT_CSV_PATH:
+            # Tests sometimes replace the module-level default directly.
+            self._csv_path = CSV_PATH
+        else:
+            self._csv_path = config.queue_csv_path()
+        if manager is None:
+            manager = DownloadManager(
+                max_concurrent=config.get_download_concurrency())
+            try:
+                if os.path.exists(self._csv_path):
+                    manager.load_csv(self._csv_path)
+            except Exception:
+                pass
+        self._manager = manager
+        self._save_error = ''
+        self._thumb_lock = threading.Lock()
+        self._thumb_allow: set[str] = set()
+        self._thumb_order: collections.deque = collections.deque()
+
+        try:
+            from uav_downloader.sites.base import set_resolution_pref, speed_limiter
+            set_resolution_pref(config.get_resolution_pref())
+            speed_limiter.set_limit(config.get_speed_limit_mbps())
+        except Exception:
+            pass
+
+    # ── Persistence / lifecycle ─────────────────────────────────────
+    def _save(self):
+        try:
+            self._manager.save_csv(self._csv_path)
+            self._save_error = ''
+        except (OSError, ValueError) as exc:
+            self._save_error = str(exc)
+
+    def shutdown(self):
+        try:
+            self._save()
+        except Exception:
+            pass
+        try:
+            self._manager.cancel_all(cleanup=False)
+        except Exception:
+            pass
+
+    # ── Preferences / bootstrap ─────────────────────────────────────
+    @staticmethod
+    def _pref(getter, default, cast=str):
+        try:
+            value = getter()
+        except Exception:
+            return default
+        try:
+            if cast is bool:
+                return value if isinstance(value, bool) else default
+            if cast is str:
+                return value if isinstance(value, str) else default
+            if cast is int:
+                if isinstance(value, bool):
+                    return default
+                return int(value)
+            if cast is float:
+                if isinstance(value, bool):
+                    return default
+                converted = float(value)
+                return converted if math.isfinite(converted) else default
+            return cast(value)
+        except Exception:
+            return default
+
+    def prefs(self) -> dict:
+        proxy_mode = self._pref(config.get_proxy_mode, 'direct', str)
+        if proxy_mode not in {'manual', 'system', 'direct'}:
+            proxy_mode = 'direct'
+        system_proxy_status = ''
+        system_proxy_url = ''
+        if proxy_mode == 'system':
+            try:
+                display_url, status = config.refresh_system_proxy()
+            except Exception:
+                display_url, status = '', 'disabled'
+            system_proxy_url = display_url if isinstance(display_url, str) else ''
+            system_proxy_status = status if isinstance(status, str) else 'disabled'
+        return {
+            'dest': self.dest,
+            'resolution': self._pref(
+                config.get_resolution_pref, 'highest', str),
+            'max_workers': self._pref(
+                config.get_max_workers_per_video,
+                int(config.DEFAULT_MAX_WORKERS_PER_VIDEO), int),
+            'concurrency': self._pref(
+                config.get_download_concurrency,
+                int(config.DEFAULT_DOWNLOAD_CONCURRENCY), int),
+            'fast_engine': self._pref(
+                config.get_fast_engine, True, bool),
+            'fast_connections': self._pref(
+                config.get_fast_connections,
+                int(config.DEFAULT_FAST_CONNECTIONS), int),
+            'filename_template': self._pref(
+                config.get_filename_template,
+                config.DEFAULT_FILENAME_TEMPLATE, str),
+            'theme': self._pref(config.get_theme, 'system', str),
+            'subtitle': self._pref(config.get_subtitle_pref, 'none', str),
+            'recognition_quality': self._pref(
+                config.get_recognition_quality, 'auto', str),
+            'filename_mode': self._pref(
+                config.get_filename_mode, 'full-title', str),
+            'speed_limit_mbps': self._pref(
+                config.get_speed_limit_mbps, 0.0, float),
+            'auto_retry_count': self._pref(
+                config.get_auto_retry_count,
+                int(config.DEFAULT_AUTO_RETRY_COUNT), int),
+            'minimum_free_gb': self._pref(
+                config.get_minimum_free_gb,
+                float(config.DEFAULT_MINIMUM_FREE_GB), float),
+            'notify_on_complete': self._pref(
+                config.get_notify_on_complete, True, bool),
+            'proxy_url': self._pref(config.get_proxy_url, '', str),
+            'proxy_mode': proxy_mode,
+            'system_proxy_status': system_proxy_status,
+            'system_proxy_url': system_proxy_url,
+        }
+
+    def bootstrap(self) -> dict:
+        return {
+            'lang': get_lang(),
+            'languages': [[code, name] for code, name in LANGUAGES],
+            'sites': [{'key': key, 'name': key} for key in _FEATURED_SITE_KEYS],
+            'prefs': self.prefs(),
+            'downloads': self.downloads(),
+        }
+
+    # ── Browse helpers ───────────────────────────────────────────────
+    def _allow_thumbnail(self, url: str):
+        if not url:
+            return
+        with self._thumb_lock:
+            if url in self._thumb_allow:
+                return
+            if len(self._thumb_allow) >= _MAX_THUMB_ALLOW:
+                while self._thumb_order:
+                    oldest = self._thumb_order.popleft()
+                    if oldest in self._thumb_allow:
+                        self._thumb_allow.discard(oldest)
+                        break
+            self._thumb_allow.add(url)
+            self._thumb_order.append(url)
+
+    def _is_thumbnail_allowed(self, url: str) -> bool:
+        with self._thumb_lock:
+            return url in self._thumb_allow
+
+    @staticmethod
+    def _validate_site(site) -> str:
+        if not isinstance(site, str) or site not in SITES:
+            raise ValueError('Unsupported site')
+        return site
+
+    @staticmethod
+    def _validate_base(base) -> str:
+        if not isinstance(base, str) or not base or len(base) > 2048:
+            raise ValueError('Invalid base URL')
+        if _CONTROL_RE.search(base) or any(ch.isspace() for ch in base):
+            raise ValueError('Invalid base URL')
+        if '#' in base:
+            raise ValueError('Base URL must not contain a fragment')
+        try:
+            parsed = urlsplit(base)
+            port = parsed.port
+        except ValueError:
+            raise ValueError('Invalid base URL') from None
+        if parsed.scheme.lower() != 'https':
+            raise ValueError('Base URL must use HTTPS')
+        hostname = (parsed.hostname or '').lower()
+        if not hostname or hostname not in _ALLOWED_BASE_HOSTS:
+            raise ValueError('Base URL host is not allowed')
+        if (parsed.username is not None or parsed.password is not None or
+                '@' in parsed.netloc or port is not None or
+                parsed.netloc.lower() != hostname):
+            raise ValueError('Base URL must not contain credentials or a port')
+        if parsed.fragment:
+            raise ValueError('Base URL must not contain a fragment')
+        for segment in parsed.path.split('/'):
+            decoded = segment
+            for _ in range(5):
+                next_decoded = unquote(decoded)
+                if next_decoded == decoded:
+                    break
+                decoded = next_decoded
+            if (segment == '..' or decoded == '..' or '/' in decoded or
+                    '\\' in segment or '\\' in decoded):
+                raise ValueError('Base URL path is not allowed')
+        return base
+
+    def categories(self, site: str) -> dict:
+        site = self._validate_site(site)
+        browser = SITES[site]['browser']
+        failed = False
+        cats = []
+        try:
+            if site == 'MissAV':
+                cats = browser.fetch_categories(lang=T('missav_lang'))
+            elif site == 'SupJav':
+                cats = browser.fetch_categories(lang=T('supjav_lang'))
+            else:
+                cats = browser.fetch_categories()
+        except Exception:
+            failed = True
+            cats = []
+        if not cats and hasattr(browser, 'HOMEPAGE_SECTIONS'):
+            try:
+                cats = [{
+                    'name': site_i18n.loc(site_i18n.CATEGORY_I18N, url, name),
+                    'url': url,
+                    'count': 0,
+                } for name, url in browser.HOMEPAGE_SECTIONS]
+            except Exception:
+                cats = []
+        clean = []
+        try:
+            for cat in cats or []:
+                if len(clean) >= _MAX_VIDEO_ITEMS:
+                    break
+                if not isinstance(cat, dict):
+                    continue
+                name = str(cat.get('name') or '')[:1024]
+                url = str(cat.get('url') or '')[:2048]
+                try:
+                    count = max(0, int(cat.get('count') or 0))
+                except (TypeError, ValueError):
+                    count = 0
+                clean.append({'name': name, 'url': url, 'count': count})
+        except Exception:
+            clean = []
+        error = '' if clean and not failed else T('category_load_failed')
+        return {'site': site, 'categories': clean, 'error': error}
+
+    def search(self, site: str, query: str) -> dict:
+        site = self._validate_site(site)
+        if not isinstance(query, str):
+            raise ValueError('Search query must be text')
+        if _CONTROL_RE.search(query):
+            raise ValueError('Search query contains control characters')
+        query = query.strip()
+        if not 1 <= len(query) <= 200:
+            raise ValueError('Search query must be 1–200 characters')
+        if site == 'JableTV':
+            base = f'https://jable.tv/search/?q={quote(query, safe="")}'
+        elif site == 'SupJav':
+            base = SupJavBrowser.search_url(query, lang=T('supjav_lang'))
+        elif site == 'Hanime1':
+            base = Hanime1Browser.search_url(query)
+        elif site == 'Huangguo':
+            base = HuangguoBrowser.search_url(query)
+        else:
+            lang = T('missav_lang')
+            eq = quote(query, safe='')
+            if lang:
+                base = f'https://missav.ai/{lang}/search/{eq}'
+            else:
+                base = f'https://missav.ai/search/{eq}'
+        result = self.page(site, base, 1)
+        return {**result, 'base': base}
+
+    def page(self, site: str, base: str, page: int) -> dict:
+        site = self._validate_site(site)
+        base = self._validate_base(base)
+        if (isinstance(page, bool) or not isinstance(page, int) or
+                not 1 <= page <= 10000):
+            raise ValueError('Page must be an integer between 1 and 10000')
+        browser = SITES[site]['browser']
+        if site == 'JableTV':
+            if '?' in base:
+                url = f'{base}&from={page}'
+            else:
+                url = f'{base.rstrip("/")}/?from={page}'
+        else:
+            url = browser.page_url(base, page)
+
+        blocked = False
+        error = ''
+        source_videos = []
+        try:
+            data = fetch_page_data(browser, url, cancel_check=lambda: False)
+            if not isinstance(data, dict):
+                raise ValueError('Invalid page response')
+            source_videos = data.get('videos', [])
+            if source_videos is None:
+                source_videos = []
+            error = str(data.get('error', '') or '')[:200]
+        except MirrorsBlockedError:
+            blocked = True
+            source_videos = []
+            error = ''
+        except Exception as exc:
+            source_videos = []
+            error = str(exc)[:200]
+
+        if blocked:
+            return {
+                'site': site, 'base': base, 'page': page, 'videos': [],
+                'has_next': False, 'blocked': True, 'error': '',
+            }
+        if error:
+            return {
+                'site': site, 'base': base, 'page': page, 'videos': [],
+                'has_next': False, 'blocked': False, 'error': error[:200],
+            }
+
+        videos = []
+        try:
+            for video in source_videos:
+                if len(videos) >= _MAX_VIDEO_ITEMS:
+                    break
+                if not isinstance(video, dict):
+                    continue
+                raw_url = video.get('url')
+                if not isinstance(raw_url, str):
+                    continue
+                raw_url = raw_url.strip()
+                if not raw_url:
+                    continue
+                title = video.get('title')
+                thumbnail = video.get('thumbnail')
+                duration = video.get('duration')
+                title = '' if title is None else str(title)
+                thumbnail = '' if thumbnail is None else str(thumbnail)
+                duration = '' if duration is None else str(duration)
+                clean = {
+                    'url': raw_url[:2048],
+                    'title': title[:1024],
+                    'thumbnail': thumbnail[:2048],
+                    'duration': duration[:64],
+                }
+                if clean['thumbnail']:
+                    self._allow_thumbnail(clean['thumbnail'])
+                videos.append(clean)
+        except Exception as exc:
+            videos = []
+            error = str(exc)[:200]
+        has_next = (
+            bool(videos) and bool(getattr(source_videos, 'has_next', True))
+            and not blocked and not error)
+        return {
+            'site': site, 'base': base, 'page': page, 'videos': videos,
+            'has_next': has_next, 'blocked': False, 'error': error[:200],
+        }
+
+    def thumbnail(self, url: str, site: str = '') -> bytes | None:
+        if not isinstance(url, str) or not url or len(url) > 2048:
+            raise ValueError('Invalid thumbnail URL')
+        if _CONTROL_RE.search(url) or any(ch.isspace() for ch in url):
+            raise ValueError('Invalid thumbnail URL')
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            raise ValueError('Invalid thumbnail URL') from None
+        if parsed.scheme.lower() not in {'http', 'https'}:
+            raise ValueError('Thumbnail URL must use HTTP or HTTPS')
+        if not parsed.hostname:
+            raise ValueError('Invalid thumbnail URL')
+        if parsed.username is not None or parsed.password is not None or '@' in parsed.netloc:
+            raise ValueError('Thumbnail URL must not contain credentials')
+        if not isinstance(site, str) or len(site) > 80 or _CONTROL_RE.search(site):
+            raise ValueError('Invalid site')
+        if not self._is_thumbnail_allowed(url):
+            raise ValueError('Thumbnail URL is not allowlisted')
+        try:
+            image = browse_module._fetch_thumbnail(url, site)
+        except Exception:
+            return None
+        if image is None:
+            return None
+        try:
+            buffer = io.BytesIO()
+            image.convert('RGB').save(buffer, 'JPEG', quality=82)
+            return buffer.getvalue()
+        except Exception:
+            return None
+
+    # ── Download queue ───────────────────────────────────────────────
+    def downloads(self) -> dict:
+        all_items = list(self._manager.get_items())
+        visible = _visible_window(all_items, 200)
+        items = []
+        for item in visible:
+            url = str(getattr(item, 'url', '') or '')
+            state = str(getattr(item, 'state', '') or '')
+            if state in ACTIVE_STATES:
+                category = 'active'
+            elif state in QUEUED_STATES:
+                category = 'queued'
+            elif state in FAILED_STATES:
+                category = 'failed'
+            elif state in DONE_STATES:
+                category = 'done'
+            elif state in PAUSED_STATES:
+                category = 'paused'
+            else:
+                category = 'other'
+            thumbnail = str(getattr(item, 'thumbnail', '') or '')
+            if thumbnail:
+                self._allow_thumbnail(thumbnail)
+            try:
+                progress = float(getattr(item, 'progress', 0) or 0)
+            except (TypeError, ValueError):
+                progress = 0.0
+            items.append({
+                'url': url,
+                'name': str(getattr(item, 'name', '') or ''),
+                'state': state,
+                'state_label': state_label(state),
+                'category': category,
+                'progress': progress,
+                'speed': str(getattr(item, 'speed', '') or ''),
+                'eta': str(getattr(item, 'eta', '') or ''),
+                'error': str(getattr(item, 'error', '') or ''),
+                'error_text': _error_text(item),
+                'dest': str(getattr(item, 'dest', '') or ''),
+                'resolution': str(getattr(item, 'resolution', '') or ''),
+                'site': str(getattr(item, 'site', '') or ''),
+                'site_name': site_name(url),
+                'filename_template': str(getattr(item, 'filename_template', '') or ''),
+                'thumbnail': thumbnail,
+                'local': bool(getattr(item, 'local', False)),
+                'active': state in ACTIVE_STATES or state in QUEUED_STATES,
+                'completed': state in DONE_STATES,
+                'primary_action': _download_row_action(item),
+            })
+        return {
+            'items': items,
+            'total': len(all_items),
+            'dest': self.dest,
+            'counts': {
+                'active': _manager_count(self._manager, 'active_count'),
+                'pending': _manager_count(self._manager, 'pending_count'),
+            },
+            'save_error': self._save_error,
+        }
+
+    def add(self, urls: list[str], resolution: str = '',
+            filename_template: str = '', start: bool = True) -> dict:
+        if not isinstance(urls, list) or not 1 <= len(urls) <= 100:
+            raise ValueError('Provide between 1 and 100 URLs')
+        clean_urls = []
+        for raw in urls:
+            if not isinstance(raw, str):
+                raise ValueError('Every URL must be text')
+            if _CONTROL_RE.search(raw):
+                raise ValueError('URL contains control characters')
+            url = raw.strip()
+            if not url or len(url) > 2048:
+                raise ValueError('Invalid URL length')
+            clean_urls.append(url)
+        if not isinstance(resolution, str):
+            raise ValueError('Resolution must be text')
+        resolution = resolution.strip().lower()
+        if resolution and resolution not in config.VALID_RESOLUTION_PREFS:
+            raise ValueError('Unsupported resolution')
+        if not isinstance(filename_template, str):
+            raise ValueError('Filename template must be text')
+        if filename_template:
+            try:
+                filename_template = config.normalize_filename_template(
+                    filename_template)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(str(exc)) from exc
+        if not isinstance(start, bool):
+            raise ValueError('start must be a boolean')
+
+        requested = added = duplicates = unsupported = started = 0
+        contains = getattr(self._manager, 'contains', None)
+        for url in clean_urls:
+            requested += 1
+            if not M3U8Sites.VaildateUrl(url):
+                unsupported += 1
+                continue
+            existed = bool(contains(url)) if callable(contains) else False
+            self._manager.add_item(
+                url, state='等待中', dest=self.dest,
+                resolution=resolution,
+                filename_template=filename_template)
+            if existed:
+                duplicates += 1
+            else:
+                added += 1
+            if start:
+                try:
+                    accepted = self._manager.enqueue(
+                        url, self.dest, not_before=0)
+                except TypeError:
+                    accepted = self._manager.enqueue(url, self.dest)
+                if accepted is not False:
+                    started += 1
+        self._save()
+        key = 'queue_started_summary' if started else 'queue_summary'
+        message = T(
+            key, added=added, started=started, duplicates=duplicates,
+            unsupported=unsupported)
+        return {
+            'summary': {
+                'requested': requested, 'added': added,
+                'duplicates': duplicates, 'unsupported': unsupported,
+                'started': started,
+            },
+            'message': message,
+            'downloads': self.downloads(),
+        }
+
+    def action(self, url: str, action: str) -> dict:
+        if not isinstance(url, str) or len(url) > 2048 or _CONTROL_RE.search(url):
+            raise ValueError('Invalid URL')
+        if action not in {'pause', 'resume', 'retry', 'remove'}:
+            raise ValueError('Unsupported action')
+        item = next(
+            (i for i in self._manager.get_items()
+             if getattr(i, 'url', None) == url), None)
+        if item is None:
+            raise KeyError(url)
+        if action == 'pause':
+            self._manager.pause(url)
+        elif action == 'resume':
+            self._manager.resume(url, item.dest or self.dest)
+        elif action == 'retry':
+            if getattr(item, 'local', False):
+                raise ValueError('Local subtitle jobs are not supported in this UI')
+            dest = item.dest or self.dest
+            restart = getattr(self._manager, 'restart', None)
+            restarted = False
+            if callable(restart):
+                restarted = bool(restart(url, dest))
+            if not restarted:
+                item.progress = 0
+                item.speed = ''
+                item.error = ''
+                item.auto_requeues = 0
+                item.retry_count = 0
+                self._manager.enqueue(url, dest)
+        else:  # remove
+            self._manager.remove_item(url)
+        self._save()
+        return {'downloads': self.downloads(), 'message': ''}
+
+    def clear_finished(self) -> dict:
+        for item in list(self._manager.get_items()):
+            if getattr(item, 'state', '') in TERMINAL_STATES:
+                self._manager.remove_item(getattr(item, 'url', ''))
+        self._save()
+        return {'downloads': self.downloads()}
+
+    def start_all(self) -> dict:
+        dest = self.dest
+        try:
+            due = next_schedule_epoch(config.get_download_schedule())
+        except Exception:
+            due = 0
+        count = 0
+        for item in list(self._manager.get_items()):
+            if getattr(item, 'local', False):
+                continue
+            if item.state in (
+                    '已下載', '未偵測到日語語音', '下載中', '準備中'):
+                continue
+            item_dest = item.dest or dest
+            try:
+                accepted = self._manager.enqueue(
+                    item.url, item_dest, not_before=due)
+            except TypeError:
+                accepted = self._manager.enqueue(item.url, item_dest)
+            if accepted:
+                count += 1
+        self._save()
+        return {'downloads': self.downloads(), 'started': count}
+
+    def pause_all(self) -> dict:
+        count = self._manager.pause_all()
+        self._save()
+        return {'downloads': self.downloads(), 'count': int(count or 0)}
+
+    def cancel_all(self) -> dict:
+        self._manager.cancel_all()
+        self._save()
+        return {'downloads': self.downloads()}
+
+    def clear_all(self) -> dict:
+        self._manager.clear_all()
+        self._save()
+        return {'downloads': self.downloads()}
+
+    def export_queue(self) -> dict:
+        items = list(self._manager.get_items())
+        fd, tmp_path = tempfile.mkstemp(suffix='.csv')
+        try:
+            os.close(fd)
+            export_items(items, tmp_path)
+            with open(tmp_path, 'r', encoding='utf-8-sig') as handle:
+                text = handle.read()
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return {'filename': 'uav-downloads.csv', 'content': text}
+
+    def _import_url_list(self, urls) -> dict:
+        dest = self.dest
+        resolution = config.get_resolution_pref()
+        filename_template = config.get_filename_template()
+        requested = added = duplicates = unsupported = 0
+        for url in urls:
+            requested += 1
+            if not M3U8Sites.VaildateUrl(url):
+                unsupported += 1
+                continue
+            if self._manager.contains(url):
+                duplicates += 1
+                continue
+            self._manager.add_item(
+                url, state='等待中', dest=dest, resolution=resolution,
+                filename_template=filename_template, site=site_name(url))
+            added += 1
+        self._save()
+        message = T(
+            'import_complete', added=added, duplicates=duplicates,
+            unsupported=unsupported)
+        return {
+            'summary': {
+                'requested': requested, 'added': added,
+                'duplicates': duplicates, 'unsupported': unsupported,
+            },
+            'message': message,
+            'downloads': self.downloads(),
+        }
+
+    def import_urls_text(self, text) -> dict:
+        if not isinstance(text, str) or len(text) > 16 * 1024 * 1024:
+            raise ValueError('Invalid URL text')
+        return self._import_url_list(extract_urls(text))
+
+    def import_urls_file(self, path) -> dict:
+        if not isinstance(path, str) or not 1 <= len(path) <= 4096:
+            raise ValueError('Invalid path')
+        if _CONTROL_RE.search(path):
+            raise ValueError('Invalid path')
+        if not os.path.isfile(path):
+            raise ValueError('URL file does not exist')
+        try:
+            urls = load_url_file(path)
+        except (OSError, UnicodeError, ValueError, csv.Error,
+                json.JSONDecodeError) as exc:
+            raise ValueError('Could not read the URL file') from exc
+        return self._import_url_list(urls)
+
+    def enqueue_local_subtitles(self, paths) -> dict:
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 100:
+            raise ValueError('Provide between 1 and 100 files')
+        for path in paths:
+            if not isinstance(path, str) or not 1 <= len(path) <= 4096:
+                raise ValueError('Invalid file path')
+            if _CONTROL_RE.search(path):
+                raise ValueError('Invalid file path')
+        from uav_downloader.subtitles.engine import normalize_subtitle_mode
+        mode = normalize_subtitle_mode(config.get_subtitle_pref())
+        if mode == 'none':
+            return {
+                'added': 0,
+                'message': T('subtitle_local_need_mode'),
+                'downloads': self.downloads(),
+            }
+        count = sum(
+            1 for path in paths
+            if self._manager.enqueue_local_subtitles(path, mode))
+        return {
+            'added': count,
+            'message': T('subtitle_local_added', n=count),
+            'downloads': self.downloads(),
+        }
+
+    # ── Cloudflare overrides ────────────────────────────────────────
+    @staticmethod
+    def _validate_cf_host(host) -> str:
+        if not isinstance(host, str) or _CONTROL_RE.search(host):
+            raise ValueError('Invalid host')
+        raw = host.strip()
+        if not 1 <= len(raw) <= 253:
+            raise ValueError('Invalid host')
+        normalized = raw.lower().rstrip('.')
+        if ':' in normalized:
+            normalized = normalized.split(':', 1)[0].rstrip('.')
+        if not normalized:
+            raise ValueError('Invalid host')
+        return normalized
+
+    @staticmethod
+    def _cf_host_list():
+        try:
+            hosts = config.cf_override_hosts()
+            return sorted(str(host) for host in hosts
+                          if isinstance(host, str))
+        except Exception:
+            return []
+
+    def cf_hosts(self) -> dict:
+        return {'hosts': self._cf_host_list()}
+
+    def cf_get(self, host) -> dict:
+        normalized = self._validate_cf_host(host)
+        entry = config.get_cf_override(normalized) or {}
+        if not isinstance(entry, dict):
+            entry = {}
+        raw_cookie = entry.get('cookie', '')
+        raw_ua = entry.get('ua', '')
+        return {
+            'host': normalized,
+            'cookie': '' if raw_cookie is None else str(raw_cookie),
+            'ua': '' if raw_ua is None else str(raw_ua),
+            'hosts': self._cf_host_list(),
+        }
+
+    def cf_save(self, host, cookie, ua) -> dict:
+        normalized = self._validate_cf_host(host)
+        if (not isinstance(cookie, str) or len(cookie) > 4096 or
+                _CONTROL_RE.search(cookie)):
+            raise ValueError('Invalid cookie')
+        if (not isinstance(ua, str) or len(ua) > 1024 or
+                _CONTROL_RE.search(ua)):
+            raise ValueError('Invalid user agent')
+        try:
+            config.set_cf_override(normalized, cookie, ua)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(str(exc)) from exc
+        return {'hosts': self._cf_host_list()}
+
+    def cf_clear(self, host) -> dict:
+        normalized = self._validate_cf_host(host)
+        try:
+            config.clear_cf_override(normalized)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(str(exc)) from exc
+        return {'hosts': self._cf_host_list()}
+
+    def set_prefs(self, patch: dict) -> dict:
+        if not isinstance(patch, dict):
+            raise ValueError('Preferences must be an object')
+        keys = set(patch)
+        if not keys:
+            raise ValueError('At least one preference is required')
+        if not keys <= _PREF_KEYS:
+            raise ValueError('Unknown preference key')
+
+        validated = {}
+        if 'dest' in patch:
+            value = patch['dest']
+            if not isinstance(value, str) or _CONTROL_RE.search(value):
+                raise ValueError('Invalid download directory')
+            value = value.strip()
+            if not 1 <= len(value) <= 2048:
+                raise ValueError('Invalid download directory')
+            validated['dest'] = value
+        if 'resolution' in patch:
+            value = patch['resolution']
+            if not isinstance(value, str) or value not in config.VALID_RESOLUTION_PREFS:
+                raise ValueError('Unsupported resolution')
+            validated['resolution'] = value
+        if 'max_workers' in patch:
+            value = patch['max_workers']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('max_workers must be an integer')
+            if not (config.MIN_WORKERS_PER_VIDEO <= value <=
+                    config.MAX_WORKERS_PER_VIDEO):
+                raise ValueError('max_workers is out of range')
+            if config.normalize_max_workers_per_video(value) != value:
+                raise ValueError('max_workers is out of range')
+            validated['max_workers'] = value
+        if 'concurrency' in patch:
+            value = patch['concurrency']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('concurrency must be an integer')
+            if not (config.MIN_DOWNLOAD_CONCURRENCY <= value <=
+                    config.MAX_DOWNLOAD_CONCURRENCY):
+                raise ValueError('concurrency is out of range')
+            if config._normalize_download_concurrency(value) != value:
+                raise ValueError('concurrency is out of range')
+            validated['concurrency'] = value
+        if 'fast_engine' in patch:
+            value = patch['fast_engine']
+            if not isinstance(value, bool):
+                raise ValueError('fast_engine must be a boolean')
+            validated['fast_engine'] = value
+        if 'fast_connections' in patch:
+            value = patch['fast_connections']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('fast_connections must be an integer')
+            if not (config.MIN_FAST_CONNECTIONS <= value <=
+                    config.MAX_FAST_CONNECTIONS):
+                raise ValueError('fast_connections is out of range')
+            if config.normalize_fast_connections(value) != value:
+                raise ValueError('fast_connections is out of range')
+            validated['fast_connections'] = value
+        if 'lang' in patch:
+            value = patch['lang']
+            if not isinstance(value, str) or value not in _LANGUAGE_CODES:
+                raise ValueError('Unsupported language')
+            validated['lang'] = value
+        if 'theme' in patch:
+            value = patch['theme']
+            if not isinstance(value, str) or value not in _VALID_THEMES:
+                raise ValueError('Invalid theme')
+            validated['theme'] = value
+        if 'subtitle' in patch:
+            value = patch['subtitle']
+            if not isinstance(value, str) or value not in config.VALID_SUBTITLE_PREFS:
+                raise ValueError('Unsupported subtitle preference')
+            validated['subtitle'] = value
+        if 'recognition_quality' in patch:
+            value = patch['recognition_quality']
+            if (not isinstance(value, str) or
+                    value not in config.VALID_RECOGNITION_QUALITIES):
+                raise ValueError('Unsupported recognition quality')
+            validated['recognition_quality'] = value
+        if 'filename_mode' in patch:
+            value = patch['filename_mode']
+            if not isinstance(value, str):
+                raise ValueError('Invalid filename mode')
+            candidate = value.strip().lower().replace('_', '-')
+            if candidate not in {'full-title', 'code-only'}:
+                raise ValueError('Invalid filename mode')
+            validated['filename_mode'] = value
+        if 'filename_template' in patch:
+            value = patch['filename_template']
+            if not isinstance(value, str):
+                raise ValueError('Invalid filename template')
+            raw = value.strip()
+            if len(raw) > 160:
+                raise ValueError('Invalid filename template')
+            if raw:
+                try:
+                    normalized = config.normalize_filename_template(raw)
+                except (ValueError, TypeError) as exc:
+                    raise ValueError('Invalid filename template') from exc
+                if normalized != raw:
+                    raise ValueError('Invalid filename template')
+            validated['filename_template'] = raw
+        if 'speed_limit_mbps' in patch:
+            value = patch['speed_limit_mbps']
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError('speed_limit_mbps must be a number')
+            if not math.isfinite(value):
+                raise ValueError('speed_limit_mbps must be finite')
+            number = float(value)
+            if not 0 <= number <= config.MAX_SPEED_LIMIT_MBPS:
+                raise ValueError('speed_limit_mbps is out of range')
+            validated['speed_limit_mbps'] = number
+        if 'auto_retry_count' in patch:
+            value = patch['auto_retry_count']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('auto_retry_count must be an integer')
+            if not 0 <= value <= config.MAX_AUTO_RETRY_COUNT:
+                raise ValueError('auto_retry_count is out of range')
+            validated['auto_retry_count'] = value
+        if 'minimum_free_gb' in patch:
+            value = patch['minimum_free_gb']
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError('minimum_free_gb must be a number')
+            if not math.isfinite(value):
+                raise ValueError('minimum_free_gb must be finite')
+            number = float(value)
+            if not 0 <= number <= config.MAX_MINIMUM_FREE_GB:
+                raise ValueError('minimum_free_gb is out of range')
+            validated['minimum_free_gb'] = number
+        if 'notify_on_complete' in patch:
+            value = patch['notify_on_complete']
+            if not isinstance(value, bool):
+                raise ValueError('notify_on_complete must be a boolean')
+            validated['notify_on_complete'] = value
+        if 'proxy_url' in patch:
+            value = patch['proxy_url']
+            if not isinstance(value, str) or len(value) > 512:
+                raise ValueError('Invalid proxy URL')
+            if _CONTROL_RE.search(value):
+                raise ValueError('Invalid proxy URL')
+            raw = value.strip()
+            if not raw:
+                validated['proxy_url'] = ''
+            else:
+                if any(ch.isspace() for ch in raw):
+                    raise ValueError(
+                        'Proxy URL cannot contain whitespace')
+                try:
+                    config.normalize_proxy_url(raw)
+                except (ValueError, TypeError) as exc:
+                    raise ValueError(str(exc)) from exc
+                validated['proxy_url'] = raw
+        if 'proxy_mode' in patch:
+            value = patch['proxy_mode']
+            if not isinstance(value, str) or value not in config.VALID_PROXY_MODES:
+                raise ValueError('Proxy mode must be manual, system, or direct')
+            validated['proxy_mode'] = value
+
+        def _apply(callback):
+            try:
+                callback()
+            except Exception as exc:
+                if isinstance(exc, ValueError):
+                    raise
+                raise ValueError(str(exc)) from exc
+
+        if 'dest' in validated:
+            value = validated['dest']
+            _apply(lambda: config.set_download_directory(value))
+            self.dest = value
+        if 'resolution' in validated:
+            value = validated['resolution']
+            _apply(lambda: config.set_resolution_pref(value))
+            try:
+                from uav_downloader.sites.base import set_resolution_pref
+                set_resolution_pref(value)
+            except Exception as exc:
+                raise ValueError(str(exc)) from exc
+        if 'max_workers' in validated:
+            value = validated['max_workers']
+            _apply(lambda: config.set_max_workers_per_video(value))
+        if 'concurrency' in validated:
+            value = validated['concurrency']
+            _apply(lambda: config.set_download_concurrency(value))
+            try:
+                self._manager.max_concurrent = value
+            except Exception as exc:
+                raise ValueError(str(exc)) from exc
+        if 'fast_engine' in validated:
+            value = validated['fast_engine']
+            _apply(lambda: config.set_fast_engine(value))
+        if 'fast_connections' in validated:
+            value = validated['fast_connections']
+            _apply(lambda: config.set_fast_connections(value))
+        if 'lang' in validated:
+            value = validated['lang']
+            set_lang(value)
+            _apply(lambda: config.set_ui_lang(value))
+        if 'theme' in validated:
+            value = validated['theme']
+            _apply(lambda: config.set_theme(value))
+        if 'subtitle' in validated:
+            value = validated['subtitle']
+            _apply(lambda: config.set_subtitle_pref(value))
+        if 'recognition_quality' in validated:
+            value = validated['recognition_quality']
+            _apply(lambda: config.set_recognition_quality(value))
+        if 'filename_mode' in validated:
+            value = validated['filename_mode']
+            _apply(lambda: config.set_filename_mode(value))
+        if 'filename_template' in validated:
+            value = validated['filename_template']
+            _apply(lambda: config.set_filename_template(value))
+        if 'speed_limit_mbps' in validated:
+            value = validated['speed_limit_mbps']
+            _apply(lambda: config.set_speed_limit_mbps(value))
+            try:
+                from uav_downloader.sites.base import speed_limiter
+                speed_limiter.set_limit(value)
+            except Exception as exc:
+                raise ValueError(str(exc)) from exc
+        if 'auto_retry_count' in validated:
+            value = validated['auto_retry_count']
+            _apply(lambda: config.set_auto_retry_count(value))
+        if 'minimum_free_gb' in validated:
+            value = validated['minimum_free_gb']
+            _apply(lambda: config.set_minimum_free_gb(value))
+        if 'notify_on_complete' in validated:
+            value = validated['notify_on_complete']
+            _apply(lambda: config.set_notify_on_complete(value))
+        if 'proxy_url' in validated:
+            value = validated['proxy_url']
+            _apply(lambda: config.set_proxy_url(value))
+        if 'proxy_mode' in validated:
+            value = validated['proxy_mode']
+            _apply(lambda: config.set_proxy_mode(value))
+
+        return {
+            'prefs': self.prefs(),
+            'lang': get_lang(),
+            'downloads': self.downloads(),
+        }
+
+
+__all__ = ['DesktopService']

@@ -8,7 +8,9 @@ from uav_downloader.metadata import GITHUB_REPOSITORY, VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("README.md", "README.en.md", "README.zh-CN.md", "README.ja.md")
+# README.md is this fork's own concise readme; the upstream release notes live in
+# the inherited translated readmes.
+FILES = ("README.en.md", "README.zh-CN.md", "README.ja.md")
 ENTRY = re.compile(
     r"^### \[(v\d+\.\d+\.\d+)\]\(https://github\.com/"
     + re.escape(GITHUB_REPOSITORY)

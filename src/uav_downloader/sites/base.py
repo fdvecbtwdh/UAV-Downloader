@@ -18,6 +18,7 @@ except Exception:
 import urllib.request
 import m3u8
 from uav_downloader.core import config, hls_cache
+from uav_downloader.sites import fast_engine
 from uav_downloader.core.storage import StorageWriteError, storage_open
 from Crypto.Cipher import AES
 from uav_downloader.core.config import headers
@@ -685,6 +686,9 @@ class M3U8Crawler:
     segment_retry_rounds = 6
     segment_retry_base_delay = 1.5
     segment_retry_max_delay = 6.0
+    # Per-video cap for the ranged multi-connection transport (fast engine);
+    # sites with fragile CDNs may lower the shared connection budget.
+    fast_engine_connections_cap = None
 
     @classmethod
     def validate_url(cls, url):
@@ -726,6 +730,27 @@ class M3U8Crawler:
             except (TypeError, ValueError):
                 pass
         self._max_workers = normalized_workers
+        # Fast ranged transport (see sites/fast_engine.py).  The budget bounds
+        # every simultaneous HTTP connection this crawler opens across all of
+        # its segment workers and range pieces.
+        try:
+            self._fast_engine = bool(config.get_fast_engine())
+        except Exception:
+            self._fast_engine = False
+        try:
+            fast_connections = int(config.get_fast_connections())
+        except Exception:
+            fast_connections = 24
+        cap = getattr(self, 'fast_engine_connections_cap', None)
+        if cap is not None:
+            try:
+                fast_connections = min(fast_connections, max(1, int(cap)))
+            except (TypeError, ValueError):
+                pass
+        self._fast_connections = max(1, fast_connections)
+        self._fast_budget = (
+            threading.BoundedSemaphore(self._fast_connections)
+            if self._fast_engine else None)
         self._segment_retry_rounds = max(
             1, int(getattr(self, 'segment_retry_rounds', 6)))
         self._segment_retry_base_delay = max(
@@ -851,10 +876,13 @@ class M3U8Crawler:
         """Merged headers for m3u8 and segment requests."""
         return {**headers, **self._extra_headers}
 
-    def _media_get(self, url, timeout=20, stream=False):
+    def _media_get(self, url, timeout=20, stream=False, extra_headers=None):
         """Transport hook for sites needing per-resource/redirect header scope."""
         options = {'stream': True, 'cancel_check': lambda: bool(self._cancel_job)} if stream else {}
-        return _http_get(url, self._m3u8_headers(), timeout=timeout, **options)
+        headers_for_get = self._m3u8_headers()
+        if extra_headers:
+            headers_for_get = {**headers_for_get, **extra_headers}
+        return _http_get(url, headers_for_get, timeout=timeout, **options)
 
     def _load_m3u8(self, url):
         resp = self._media_get(url, timeout=20)
@@ -1142,6 +1170,125 @@ class M3U8Crawler:
                 reasons[reason] = (count + 1, min(earliest, index))
         return False
 
+    # ── Fast ranged transport (multi-connection segments) ─────────────
+    def _fast_fallback_get(self, url, timeout=25):
+        """Single legacy full request used when a ranged transfer cannot finish."""
+        return self._media_get(url, timeout=timeout)
+
+    def _fast_segment_get(self, url, timeout=25):
+        """Fetch one encrypted segment body with the ranged fast engine.
+
+        Returns a response-like object for ``_scrape``:
+        * ``FastResponse(200, bytes)`` assembled from ranged pieces, or
+        * a raw transport response (non-206 probe, or legacy fallback) that the
+          code below handles unchanged (status classification, throttling).
+        Raises ``fast_engine.RangeCancelled`` when the job is cancelled while
+        waiting for a connection permit.
+        """
+        fe = fast_engine
+        cancel = lambda: bool(getattr(self, '_cancel_job', False))
+        budget = getattr(self, '_fast_budget', None)
+        connections = int(getattr(self, '_fast_connections',
+                                  fe.MAX_CONNS_PER_SEGMENT) or 1)
+
+        def ranged_get(start, end):
+            return self._media_get(
+                url, timeout=timeout, stream=True,
+                extra_headers={'Range': f'bytes={start}-{end}'})
+
+        def read_body(response):
+            data = getattr(response, 'content', b'') or b''
+            if not getattr(response, '_uav_bandwidth_accounted', False):
+                if speed_limiter.acquire(
+                        len(data), cancel_check=cancel) is False:
+                    raise fe.RangeCancelled()
+            return data
+
+        def close_quietly(response):
+            close = getattr(response, 'close', None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+        def fetch_range(start, end):
+            response = ranged_get(start, end)
+            try:
+                status = getattr(response, 'status_code', None)
+                if status != 206:
+                    raise fe.RangeProtocolError(f'range HTTP {status}')
+                content_range = fe.parse_content_range(fe.header_value(
+                    getattr(response, 'headers', None), 'Content-Range'))
+                if (content_range is None or content_range.start != start
+                        or content_range.end != end):
+                    raise fe.RangeProtocolError('unexpected Content-Range')
+                data = read_body(response)
+                if len(data) != end - start + 1:
+                    raise fe.RangeProtocolError('short range body')
+                return data
+            finally:
+                close_quietly(response)
+
+        # 1) Ranged probe; it also counts as the first piece of the segment.
+        if cancel():
+            raise fe.RangeCancelled()
+        own_budget = budget
+        if own_budget is None:
+            own_budget = threading.BoundedSemaphore(1)
+        while not own_budget.acquire(timeout=fe.BUDGET_POLL):
+            if cancel():
+                raise fe.RangeCancelled()
+        probe = None
+        try:
+            probe = ranged_get(0, fe.PROBE_BYTES - 1)
+            status = getattr(probe, 'status_code', None)
+            if status != 206:
+                # 200: the server ignored Range - hand the raw response back so
+                # `_scrape` uses the legacy full-body path.  4xx/5xx: normal
+                # HTTP failure classification (Retry-After is handled inside
+                # the site's `_media_get`).
+                return probe
+            try:
+                first_piece = read_body(probe)
+                content_range = fe.parse_content_range(fe.header_value(
+                    getattr(probe, 'headers', None), 'Content-Range'))
+            finally:
+                close_quietly(probe)
+        finally:
+            own_budget.release()
+
+        # 2) Validate the probe before trusting the ranged layout.
+        if (content_range is None or content_range.start != 0
+                or content_range.end != min(fe.PROBE_BYTES - 1,
+                                             content_range.total - 1)
+                or len(first_piece) != content_range.end + 1):
+            return self._fast_fallback_get(url, timeout)
+        total = content_range.total
+        if total <= len(first_piece):
+            return fe.FastResponse(200, bytes(first_piece), url=url)
+
+        # 3) Fetch the remainder as parallel pieces sharing the connection
+        #    budget (work stealing + splitting of failing pieces).
+        pool = fe.RangeChunkPool(
+            fetch_range, budget=budget, cancel_check=cancel,
+            connections=connections, min_chunk=fe.MIN_CHUNK,
+            max_chunk=fe.MAX_CHUNK)
+        try:
+            pieces = pool.run(content_range.end, total)
+        except fe.RangeCancelled:
+            raise
+        except (fe.RangeProtocolError, fe.RangeTransferError):
+            return self._fast_fallback_get(url, timeout)
+        if cancel():
+            raise fe.RangeCancelled()
+        ordered = [bytes(first_piece)]
+        ordered.extend(pieces[key] for key in sorted(pieces))
+        body = b''.join(ordered)
+        if len(body) != total:
+            return self._fast_fallback_get(url, timeout)
+        return fe.FastResponse(200, body, url=url)
+
     def _scrape(self, task):
         """Download and decrypt one segment. task=(seq_num, url)"""
         if self._cancel_job or getattr(self, '_storage_error', None):
@@ -1163,8 +1310,14 @@ class M3U8Crawler:
         failure_stage = 'transport failure'
         try:
             throttled = speed_limiter.limit_bps > 0
-            options = {'stream': True} if throttled else {}
-            response = self._media_get(url, timeout=25, **options)
+            if getattr(self, '_fast_engine', False):
+                try:
+                    response = self._fast_segment_get(url, timeout=25)
+                except fast_engine.RangeCancelled:
+                    return False
+            else:
+                options = {'stream': True} if throttled else {}
+                response = self._media_get(url, timeout=25, **options)
             if self._cancel_job:
                 return False
             if response.status_code != 200:

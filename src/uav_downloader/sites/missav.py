@@ -102,6 +102,7 @@ class SiteMissAV(M3U8Crawler):
     # bound all MissAV instances together, and allow a longer resumable tail
     # retry for isolated 429/timeout failures near 100%.
     segment_worker_cap = 4
+    fast_engine_connections_cap = 8
     respect_segment_denials = True
     segment_retry_rounds = 10
     segment_retry_base_delay = 1.5
@@ -110,7 +111,7 @@ class SiteMissAV(M3U8Crawler):
     _cooldown_lock = threading.Lock()
     _media_cooldowns = {}  # (scheme, host, port) -> (monotonic deadline, status)
 
-    def _media_get(self, url, timeout=20, stream=False):
+    def _media_get(self, url, timeout=20, stream=False, extra_headers=None):
         # Share the requested pause across jobs for this origin only. Don't occupy a worker
         # sleeping for an arbitrary server delay; the ordinary bounded retry
         # loop can retry after expiry or leave the job resumable.
@@ -123,7 +124,8 @@ class SiteMissAV(M3U8Crawler):
             if until > time.monotonic():
                 raise _MediaCooldown(status)
             cooldowns.pop(origin, None)
-        response = super()._media_get(url, timeout=timeout, stream=stream)
+        response = super()._media_get(
+            url, timeout=timeout, stream=stream, extra_headers=extra_headers)
         if response.status_code in (429, 503):
             raw = str((getattr(response, 'headers', None) or {}).get('Retry-After', '')).strip()
             try:

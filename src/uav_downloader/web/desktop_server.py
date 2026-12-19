@@ -1,0 +1,269 @@
+"""Local authenticated HTTP surface for the HTML desktop UI."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler
+import json
+import sys
+from urllib.parse import urlsplit
+
+from uav_downloader.core.storage import StorageWriteError
+
+from .desktop_ui import HTML, CSS, JS
+from .server import BoundedServer, validate_token
+
+MAX_BODY = 1024 * 1024
+
+_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self' blob:; font-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+    "object-src 'none'"
+)
+_PREF_KEYS = frozenset({
+    'dest', 'resolution', 'max_workers', 'concurrency', 'lang',
+    'fast_engine', 'fast_connections',
+    'theme', 'subtitle', 'recognition_quality', 'filename_mode',
+    'filename_template', 'speed_limit_mbps', 'auto_retry_count',
+    'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
+})
+
+
+def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
+    digest = hashlib.sha256(validate_token(token).encode()).digest()
+
+    def _page_call(data):
+        page = data['page']
+        if isinstance(page, bool) or not isinstance(page, int):
+            raise ValueError('page must be an integer')
+        return service.page(data['site'], data['base'], page)
+
+    def _add_call(data):
+        start = data.get('start', True)
+        if not isinstance(start, bool):
+            raise ValueError('start must be a boolean')
+        return service.add(
+            data['urls'],
+            resolution=data.get('resolution', ''),
+            filename_template=data.get('filename_template', ''),
+            start=start)
+
+    routes = {
+        '/api/bootstrap': (set(), set(), 0, lambda data: service.bootstrap()),
+        '/api/categories': ({'site'}, {'site'}, 0,
+                            lambda data: service.categories(data['site'])),
+        '/api/page': ({'site', 'base', 'page'}, {'site', 'base', 'page'}, 0,
+                      _page_call),
+        '/api/search': ({'site', 'query'}, {'site', 'query'}, 0,
+                        lambda data: service.search(data['site'], data['query'])),
+        '/api/thumb': ({'url', 'site'}, {'url'}, 0,
+                       lambda data: service.thumbnail(
+                           data['url'], data.get('site', ''))),
+        '/api/downloads': (set(), set(), 0, lambda data: service.downloads()),
+        '/api/downloads/add': (
+            {'urls', 'resolution', 'filename_template', 'start'},
+            {'urls'}, 0, _add_call),
+        '/api/downloads/action': ({'url', 'action'}, {'url', 'action'}, 0,
+                                  lambda data: service.action(
+                                      data['url'], data['action'])),
+        '/api/downloads/clear': (set(), set(), 0,
+                                 lambda data: service.clear_finished()),
+        '/api/downloads/start_all': (set(), set(), 0,
+                                     lambda data: service.start_all()),
+        '/api/downloads/pause_all': (set(), set(), 0,
+                                     lambda data: service.pause_all()),
+        '/api/downloads/cancel_all': (set(), set(), 0,
+                                      lambda data: service.cancel_all()),
+        '/api/downloads/clear_all': (set(), set(), 0,
+                                     lambda data: service.clear_all()),
+        '/api/downloads/export': (set(), set(), 0,
+                                  lambda data: service.export_queue()),
+        '/api/downloads/import_text': (
+            {'text'}, {'text'}, 0,
+            lambda data: service.import_urls_text(data['text'])),
+        '/api/downloads/import_file': (
+            {'path'}, {'path'}, 0,
+            lambda data: service.import_urls_file(data['path'])),
+        '/api/downloads/local_subtitles': (
+            {'paths'}, {'paths'}, 0,
+            lambda data: service.enqueue_local_subtitles(data['paths'])),
+        '/api/prefs': (set(_PREF_KEYS), set(), 1,
+                       lambda data: service.set_prefs(data)),
+        '/api/cf': (set(), set(), 0, lambda data: service.cf_hosts()),
+        '/api/cf/get': ({'host'}, {'host'}, 0,
+                        lambda data: service.cf_get(data['host'])),
+        '/api/cf/save': (
+            {'host', 'cookie', 'ua'}, {'host', 'cookie', 'ua'}, 0,
+            lambda data: service.cf_save(
+                data['host'], data['cookie'], data['ua'])),
+        '/api/cf/clear': ({'host'}, {'host'}, 0,
+                          lambda data: service.cf_clear(data['host'])),
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.0'
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(8)
+
+        def log_message(self, *_args):
+            pass  # Never log Authorization, attacker-controlled paths or tokens.
+
+        def _send(self, status, payload, kind='application/json; charset=utf-8'):
+            if isinstance(payload, (dict, list)):
+                payload = json.dumps(payload, ensure_ascii=True).encode()
+            elif isinstance(payload, str):
+                payload = payload.encode('utf-8')
+            elif isinstance(payload, (bytearray, memoryview)):
+                payload = bytes(payload)
+            elif not isinstance(payload, bytes):
+                payload = str(payload).encode('utf-8')
+            try:
+                self.send_response(status)
+                self.send_header('Content-Type', kind)
+                self.send_header('Content-Length', str(len(payload)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Content-Security-Policy', _CSP)
+                self.end_headers()
+                self.wfile.write(payload)
+            except (ConnectionError, TimeoutError):
+                pass  # The window closed while the response was in flight.
+
+        def _guard(self):
+            hosts = self.headers.get_all('Host', [])
+            if len(hosts) != 1 or hosts[0].lower() not in self.server.allowed_hosts:
+                self._send(403, {'error': 'Host is not allowed'})
+                return False
+            if '?' in self.path or '#' in self.path:
+                self._send(400, {'error': 'Query parameters are not accepted'})
+                return False
+            origin = self.headers.get('Origin')
+            if origin:
+                try:
+                    parsed = urlsplit(origin)
+                    valid = (
+                        parsed.scheme in {'http', 'https'} and
+                        parsed.netloc.lower() == hosts[0].lower() and
+                        not parsed.path and not parsed.query and not parsed.fragment)
+                except ValueError:
+                    valid = False
+                if not valid:
+                    self._send(403, {'error': 'Cross-origin request denied'})
+                    return False
+            return True
+
+        def _auth(self):
+            values = self.headers.get_all('Authorization', [])
+            value = values[0] if len(values) == 1 else ''
+            supplied = value[7:] if value.startswith('Bearer ') else ''
+            if not hmac.compare_digest(
+                    hashlib.sha256(supplied.encode()).digest(), digest):
+                self._send(401, {'error': 'Authentication required'})
+                return False
+            return True
+
+        def do_GET(self):
+            if not self._guard():
+                return
+            static = {
+                '/': (HTML, 'text/html; charset=utf-8'),
+                '/app.css': (CSS, 'text/css; charset=utf-8'),
+                '/app.js': (JS, 'text/javascript; charset=utf-8'),
+            }
+            if self.path in static:
+                self._send(200, *static[self.path])
+            elif self.path.startswith('/api/'):
+                if not self._auth():
+                    return
+                self._send(404, {'error': 'Not found'})
+            else:
+                self._send(404, {'error': 'Not found'})
+
+        def do_POST(self):
+            # Consume a small declared body before any early rejection.  Closing
+            # a socket with unread request bytes makes the client see a TCP RST
+            # (ConnectionAbortedError) instead of the 401/403/400 response.
+            declared_body = None
+            try:
+                lengths = self.headers.get_all('Content-Length', [])
+                if (not self.headers.get('Transfer-Encoding')
+                        and len(lengths) == 1):
+                    declared = int(lengths[0])
+                    if 0 < declared <= MAX_BODY:
+                        declared_body = self.rfile.read(declared)
+            except (ValueError, OSError):
+                declared_body = None
+            if not self._guard() or not self._auth():
+                return
+            try:
+                lengths = self.headers.get_all('Content-Length', [])
+                if self.headers.get('Transfer-Encoding') or len(lengths) != 1:
+                    raise ValueError(
+                        'Content-Length is required; chunked bodies are not accepted')
+                size = int(lengths[0])
+                if not 0 < size <= MAX_BODY:
+                    self._send(413, {'error': 'Request is too large or empty'})
+                    return
+                if self.headers.get_content_type() != 'application/json':
+                    raise ValueError('Use application/json')
+                if declared_body is not None and len(declared_body) == size:
+                    raw = declared_body
+                else:
+                    raw = self.rfile.read(size)
+                if len(raw) != size:
+                    raise ValueError('Incomplete request body')
+                data = json.loads(raw.decode('utf-8'))
+                if not isinstance(data, dict):
+                    raise ValueError('Expected an object')
+                route = routes.get(self.path)
+                if route is None:
+                    self._send(404, {'error': 'Not found'})
+                    return
+                allowed, required, min_keys, handler = route
+                keys = set(data)
+                if not keys <= allowed:
+                    raise ValueError('Unexpected field')
+                if not required <= keys:
+                    raise ValueError('Missing required field')
+                if len(keys) < min_keys:
+                    raise ValueError('At least one field is required')
+                result = handler(data)
+                if self.path == '/api/thumb':
+                    if result is None:
+                        self._send(404, {'error': 'Thumbnail unavailable'})
+                    else:
+                        self._send(200, result, 'image/jpeg')
+                else:
+                    self._send(200, result)
+            except KeyError:
+                self._send(404, {'error': 'Not found'})
+            except StorageWriteError:
+                self._send(503, {
+                    'error': 'Storage failed; queue halted. Check disk health before resuming.'})
+            except (ValueError, TypeError, UnicodeError, RecursionError):
+                self._send(400, {'error': 'Invalid request or unsupported value'})
+            except (ConnectionError, TimeoutError):
+                pass  # Client disconnected mid-request (window closing).
+            except OSError:
+                self._send(503, {'error': 'I/O unavailable'})
+            except Exception as exc:
+                print(f'[desktop server] {type(exc).__name__}: {exc}',
+                      file=sys.stderr, flush=True)
+                self._send(500, {'error': 'Internal error'})
+
+    server = BoundedServer((host, port), Handler)
+    actual_port = server.server_port
+    defaults = {f'localhost:{actual_port}', f'127.0.0.1:{actual_port}'}
+    if host not in {'0.0.0.0', '::', ''}:
+        defaults.add(f'{host.lower()}:{actual_port}')
+    server.allowed_hosts = {
+        value.lower() for value in (allowed_hosts or defaults)}
+    return server
+
+
+__all__ = ['make_server', 'MAX_BODY', 'HTML', 'CSS', 'JS']

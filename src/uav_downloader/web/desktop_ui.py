@@ -1,0 +1,1979 @@
+"""Desktop single-page app assets for the pywebview shell. User content is always rendered as text."""
+
+HTML = r'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>UAV Downloader</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body>
+<div id="authBanner" class="banner" role="alert" hidden><span id="authMessage" data-i18n="authError">Session expired. Please reopen the app.</span></div>
+<div id="app" hidden>
+<header class="app-header"><div class="header-inner">
+<h1 class="product"><span class="product-mark" aria-hidden="true">UAV</span>UAV Downloader</h1>
+<nav class="tabs" role="tablist" aria-label="Sections" data-i18n-aria-label="tabsLabel">
+<button type="button" class="tab-btn active" role="tab" id="tabBrowse" data-tab="browse" aria-controls="viewBrowse" aria-selected="true" data-i18n="tabBrowse">Browse</button>
+<button type="button" class="tab-btn" role="tab" id="tabDownloads" data-tab="downloads" aria-controls="viewDownloads" aria-selected="false" data-i18n="tabDownloads">Downloads</button>
+<button type="button" class="tab-btn" role="tab" id="tabSettings" data-tab="settings" aria-controls="viewSettings" aria-selected="false" data-i18n="tabSettings">Settings</button>
+</nav>
+</div></header>
+<main class="main">
+<section id="viewBrowse" class="view" role="tabpanel" aria-labelledby="tabBrowse">
+<div class="panel browse-controls">
+<div class="field-row">
+<div class="field"><span class="field-label" data-i18n="siteLabel">Site</span><div id="siteSelect" class="chips" role="group" aria-label="Site" data-i18n-aria-label="siteLabel"></div></div>
+<form id="searchForm" class="search-form field field-grow" role="search">
+<label class="field-label" for="searchInput" data-i18n="searchLabel">Search query</label>
+<div class="search-line"><input id="searchInput" type="search" autocomplete="off" spellcheck="false" placeholder="Search videos…" data-i18n-placeholder="searchPlaceholder"><button type="submit" class="primary" data-i18n="search">Search</button></div>
+</form>
+</div>
+<div class="field"><span class="field-label" data-i18n="categoriesLabel">Categories</span><div id="categoryList" class="chips" role="group" aria-label="Categories" data-i18n-aria-label="categoriesLabel"></div><p id="catStatus" class="hint" role="status" aria-live="polite"></p></div>
+</div>
+<div class="selection-bar">
+<span id="selectedCount" class="selected-count" aria-live="polite">0 selected</span>
+<button type="button" id="downloadSelected" class="primary" data-i18n="downloadSelected">Download selected</button>
+<button type="button" id="clearSelection" data-i18n="clearSelection">Clear selection</button>
+</div>
+<p id="browseStatus" class="status-line" role="status" aria-live="polite"></p>
+<div id="videoGrid" class="video-grid" role="region" aria-label="Videos" data-i18n-aria-label="videosLabel"></div>
+<nav class="pager" aria-label="Pagination" data-i18n-aria-label="pagerLabel">
+<button type="button" id="prevPage" data-i18n="prev">Previous</button>
+<span id="pageLabel" class="page-label">Page 1</span>
+<button type="button" id="nextPage" data-i18n="next">Next</button>
+</nav>
+</section>
+<section id="viewDownloads" class="view" role="tabpanel" aria-labelledby="tabDownloads" hidden>
+<div class="panel dest-row">
+<label class="field-label" for="dlDest" data-i18n="saveToLabel">Save to</label>
+<div class="inline-row">
+<input id="dlDest" type="text" spellcheck="false">
+<button type="button" id="dlBrowseDest" data-i18n="browseShort" hidden>Browse…</button>
+<button type="button" id="dlOpenDest" data-i18n="openShort" hidden>Open</button>
+</div>
+</div>
+<form id="addForm" class="panel add-form">
+<label class="field" for="urlInput"><span class="field-label" data-i18n="urlsLabel">Video URLs (one per line)</span>
+<textarea id="urlInput" rows="4" spellcheck="false" placeholder="Paste one URL per line" data-i18n-placeholder="urlsPlaceholder"></textarea></label>
+<div class="add-row">
+<label class="field" for="addResolution"><span class="field-label" data-i18n="resolutionLabel">Resolution</span>
+<select id="addResolution"><option value="highest" data-i18n="resHighest">Highest</option><option value="lowest" data-i18n="resLowest">Lowest</option><option value="1080">1080</option><option value="720">720</option><option value="480">480</option><option value="360">360</option></select></label>
+<button type="submit" id="addButton" class="primary" data-i18n="addDownloads">Add downloads</button>
+</div>
+<p id="addStatus" class="status-line" role="status" aria-live="polite"></p>
+</form>
+<div class="panel downloads-toolbar">
+<div class="toolbar-row">
+<button type="button" id="downloadAll" data-i18n="downloadAll">Download all</button>
+<label class="speed-label" for="speedSelect" data-i18n="speedLimitShort">Speed limit</label>
+<select id="speedSelect"><option value="0" data-i18n="unlimited">Unlimited</option><option value="0.5">0.5 MB/s</option><option value="1">1 MB/s</option><option value="2">2 MB/s</option><option value="5">5 MB/s</option><option value="10">10 MB/s</option><option value="15">15 MB/s</option><option value="25">25 MB/s</option></select>
+<button type="button" id="pauseAll" data-i18n="pauseAll">Pause all</button>
+<button type="button" id="cancelAll" data-i18n="cancelAll">Cancel all</button>
+<button type="button" id="clearList" data-i18n="clearList">Clear list</button>
+</div>
+<div class="toolbar-row">
+<button type="button" id="subtitleLocal" data-i18n="subtitleLocal" hidden>Add local videos</button>
+<button type="button" id="importUrls" data-i18n="importUrls" hidden>Import URL file…</button>
+<button type="button" id="pasteUrls" data-i18n="pasteUrls">Paste URLs</button>
+<button type="button" id="exportQueue" data-i18n="exportQueue">Export queue</button>
+</div>
+</div>
+<div class="downloads-head panel">
+<div class="downloads-summary">
+<p id="destLine" class="dest-line">Downloading to: </p>
+<p id="downloadCounts" class="counts-line"></p>
+</div>
+<button type="button" id="clearFinished" data-i18n="clearFinished">Clear finished</button>
+</div>
+<div id="dlFilters" class="chips">
+<button type="button" class="chip filter-chip active" data-filter="all" aria-pressed="true"><span data-i18n="queueFilterAll">All</span><span class="chip-count" id="cntAll">0</span></button>
+<button type="button" class="chip filter-chip" data-filter="active" aria-pressed="false"><span data-i18n="queueFilterActive">Active</span><span class="chip-count" id="cntActive">0</span></button>
+<button type="button" class="chip filter-chip" data-filter="queued" aria-pressed="false"><span data-i18n="queueFilterQueued">Queued</span><span class="chip-count" id="cntQueued">0</span></button>
+<button type="button" class="chip filter-chip" data-filter="failed" aria-pressed="false"><span data-i18n="queueFilterFailed">Failed</span><span class="chip-count" id="cntFailed">0</span></button>
+<button type="button" class="chip filter-chip" data-filter="done" aria-pressed="false"><span data-i18n="queueFilterDone">Done</span><span class="chip-count" id="cntDone">0</span></button>
+<button type="button" class="chip filter-chip" data-filter="paused" aria-pressed="false"><span data-i18n="queueFilterPaused">Paused</span><span class="chip-count" id="cntPaused">0</span></button>
+</div>
+<div class="dl-search-row">
+<input id="dlSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search queue…" data-i18n-placeholder="queueSearchPlaceholder">
+<button type="button" id="dlSearchClear" aria-label="Clear search" data-i18n-aria-label="clearSearch">×</button>
+</div>
+<p id="dlNoMatches" class="hint" data-i18n="dlNoMatches" hidden>No downloads match the current filter.</p>
+<p id="dlFooter" class="counts-line"></p>
+<p id="saveError" class="banner banner-inline" role="alert" hidden></p>
+<p id="downloadsStatus" class="status-line" role="status" aria-live="polite"></p>
+<p id="downloadsEmpty" class="empty-hint" data-i18n="downloadsEmpty">No downloads yet.</p>
+<div id="downloadList" class="download-list" role="region" aria-label="Download list" data-i18n-aria-label="downloadListLabel"></div>
+</section>
+<section id="viewSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="generalHeading">General</h2>
+<div class="field">
+<label class="field-label" for="prefDest" data-i18n="destLabel">Download folder</label>
+<div class="inline-row"><input id="prefDest" type="text" autocomplete="off" spellcheck="false">
+<button type="button" id="saveDest" data-i18n="save">Save</button>
+<button type="button" id="chooseFolder" data-i18n="chooseFolder" hidden>Choose folder…</button>
+<button type="button" id="openFolder" data-i18n="openFolder" hidden>Open folder</button></div>
+</div>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="prefResolution" data-i18n="resolutionLabel">Resolution</label>
+<select id="prefResolution"><option value="highest" data-i18n="resHighest">Highest</option><option value="lowest" data-i18n="resLowest">Lowest</option><option value="1080">1080</option><option value="720">720</option><option value="480">480</option><option value="360">360</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="prefWorkers" data-i18n="workersLabel">Segment workers</label>
+<div class="inline-row"><input id="prefWorkers" type="number" min="1" max="16" step="1" value="4"><button type="button" id="saveWorkers" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="prefConcurrency" data-i18n="concurrencyLabel">Concurrent downloads</label>
+<div class="inline-row"><input id="prefConcurrency" type="number" min="1" max="32" step="1" value="2"><button type="button" id="saveConcurrency" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="prefLang" data-i18n="languageLabel">Language</label>
+<select id="prefLang"></select>
+</div>
+<div class="field">
+<label class="field-label" for="prefTheme" data-i18n="themeLabel">Theme</label>
+<select id="prefTheme"><option value="system" data-i18n="themeSystem">System</option><option value="light" data-i18n="themeLight">Light</option><option value="dark" data-i18n="themeDark">Dark</option></select>
+</div>
+</div>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="downloadHeading">Download</h2>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="prefFastConnections" data-i18n="fastConnectionsLabel">Peak connections</label>
+<div class="inline-row"><input id="prefFastConnections" type="number" min="4" max="64" step="1" value="24"><button type="button" id="saveFastConnections" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="check-line" for="prefFastEngine"><input id="prefFastEngine" type="checkbox"><span data-i18n="fastEngineLabel">Fast engine (multi-connection)</span></label>
+</div>
+<div class="field">
+<label class="field-label" for="prefFilenameMode" data-i18n="filenameModeLabel">Filename mode</label>
+<select id="prefFilenameMode"><option value="full-title" data-i18n="filenameFullTitle">Full title</option><option value="code-only" data-i18n="filenameCodeOnly">Code only</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="prefFilenameTemplate" data-i18n="filenameTemplateLabel">Filename template</label>
+<div class="inline-row"><input id="prefFilenameTemplate" type="text" spellcheck="false"><button type="button" id="saveFilenameTemplate" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="prefSpeedLimit" data-i18n="speedLimitLabel">Speed limit (Mbps)</label>
+<div class="inline-row"><input id="prefSpeedLimit" type="number" min="0" max="10000" step="0.1"><button type="button" id="saveSpeedLimit" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="prefAutoRetry" data-i18n="autoRetryLabel">Auto retry count</label>
+<div class="inline-row"><input id="prefAutoRetry" type="number" min="0" max="10" step="1"><button type="button" id="saveAutoRetry" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="prefMinFree" data-i18n="minFreeLabel">Minimum free space (GB)</label>
+<div class="inline-row"><input id="prefMinFree" type="number" min="0" max="1024" step="0.1"><button type="button" id="saveMinFree" data-i18n="save">Save</button></div>
+</div>
+<div class="field">
+<label class="check-line" for="prefNotify"><input id="prefNotify" type="checkbox"><span data-i18n="notifyLabel">Notify when complete</span></label>
+</div>
+</div>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="subtitlesHeading">Subtitles</h2>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="prefSubtitle" data-i18n="subtitleLabel">Subtitle</label>
+<select id="prefSubtitle"><option value="none" data-i18n="subtitleNone">Off</option><option value="ja" data-i18n="subtitleJa">Japanese (JA)</option><option value="en" data-i18n="subtitleEn">English (EN)</option><option value="zh" data-i18n="subtitleZh">Chinese (ZH)</option><option value="all" data-i18n="subtitleAll">JA+EN+ZH (all)</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="prefRecognitionQuality" data-i18n="recognitionQualityLabel">Recognition quality</label>
+<select id="prefRecognitionQuality"><option value="auto" data-i18n="rqAuto">Auto</option><option value="quality" data-i18n="rqQuality">Quality</option><option value="balanced" data-i18n="rqBalanced">Balanced</option><option value="fast" data-i18n="rqFast">Fast</option></select>
+</div>
+</div>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="proxyHeading">Proxy</h2>
+<div class="field">
+<label class="field-label" for="prefProxyUrl" data-i18n="proxyUrlLabel">Proxy URL</label>
+<div class="inline-row"><input id="prefProxyUrl" type="text" spellcheck="false"><button type="button" id="saveProxy" data-i18n="save">Save</button><button type="button" id="useSystemProxy" data-i18n="useSystemProxy">Use Windows proxy</button><button type="button" id="clearProxy" data-i18n="clearProxy">Clear</button></div>
+</div>
+<p id="proxyStatus" class="hint" role="status" aria-live="polite"></p>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="cfHeading">Cloudflare override</h2>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="cfHost" data-i18n="cfHostLabel">Host</label>
+<div class="inline-row"><input id="cfHost" type="text" spellcheck="false" placeholder="supjav.com"><button type="button" id="cfLoad" data-i18n="cfLoad">Load</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="cfUserAgent" data-i18n="cfUserAgentLabel">User-Agent</label>
+<input id="cfUserAgent" type="text" spellcheck="false">
+</div>
+</div>
+<div class="field">
+<label class="field-label" for="cfCookie" data-i18n="cfCookieLabel">cf_clearance cookie</label>
+<textarea id="cfCookie" rows="2" spellcheck="false"></textarea>
+</div>
+<div class="inline-row"><button type="button" id="cfSave" data-i18n="save">Save</button><button type="button" id="cfClear" data-i18n="cfClear">Clear</button></div>
+<p id="cfStatus" class="hint" role="status" aria-live="polite"></p>
+</div>
+<p id="settingsStatus" class="status-line" role="status" aria-live="polite"></p>
+</section>
+</main>
+</div>
+</body></html>'''
+
+CSS = r''':root{
+  --bg:#0f1419; --panel:#161d24; --card:#1b232c; --card-hover:#202a35;
+  --border:#2a3540; --border-strong:#3a4856; --border-hover:#4a5b6c;
+  --text:#e6edf3; --muted:#9aa8b6; --placeholder:#7f8d9b;
+  --input-bg:#0d1217; --strip-bg:#0c1116; --chip-bg:#121920;
+  --header-bg:#0f1419f2;
+  --accent:#2bb6a8; --accent-hover:#37cbb9; --accent-ink:#04120f; --blue:#58a6ff;
+  --danger:#ff7b72; --warn:#e3b341; --ok:#3fb950; --focus:#7ee3d8;
+  --selected-bg:#123c37; --selected-ink:#8ff0e4;
+  --error-row-bg:#1e181b; --error-bg:#2a1618; --error-border:#5a272b;
+  --banner-bg:#3a171a; --banner-border:#6b2a2f; --banner-ink:#ffd7d3;
+  --thumb-a:#1a232d; --thumb-b:#121a22; --shimmer-a:#141c24; --shimmer-b:#1c2732;
+  --overlay-bg:#000000c7; --overlay-ink:#ffffff;
+  --radius:12px; --radius-sm:8px; --shadow:0 8px 22px #00000040;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f4f6f8; --panel:#ffffff; --card:#ffffff; --card-hover:#eef2f5;
+  --border:#d3dbe2; --border-strong:#b5c2cc; --border-hover:#8fa1af;
+  --text:#14202b; --muted:#4d5d6b; --placeholder:#5b6b79;
+  --input-bg:#ffffff; --strip-bg:#e7edf1; --chip-bg:#f1f5f8;
+  --header-bg:#fffffff2;
+  --accent:#0b7268; --accent-hover:#085c54; --accent-ink:#ffffff; --blue:#0b5cad;
+  --danger:#b3261e; --warn:#7a4f00; --ok:#1b6e2f; --focus:#0b7268;
+  --selected-bg:#d7f2ee; --selected-ink:#06443f;
+  --error-row-bg:#fdeeee; --error-bg:#fdeeee; --error-border:#e3a8a4;
+  --banner-bg:#fde8e7; --banner-border:#e0a09b; --banner-ink:#7a1712;
+  --thumb-a:#e6ecf0; --thumb-b:#d6e0e6; --shimmer-a:#eef3f6; --shimmer-b:#dfe7ec;
+  --overlay-bg:#000000b3; --overlay-ink:#ffffff;
+  --shadow:0 8px 22px #0000001f;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:9px 14px;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+button:hover{background:var(--card-hover);border-color:var(--border-hover)}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+input,select,textarea{width:100%;background:var(--input-bg);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:9px 11px;color:var(--text)}
+textarea{resize:vertical;min-height:96px}
+input[type="number"]{width:88px}
+input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
+::placeholder{color:var(--placeholder);opacity:1}
+.app-header{position:sticky;top:0;z-index:20;background:var(--header-bg);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.header-inner{max-width:1400px;margin:0 auto;padding:12px clamp(14px,3vw,28px);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.product{margin:0;font-size:1.15rem;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;font-weight:800}
+.product-mark{background:var(--accent);color:var(--accent-ink);border-radius:6px;padding:2px 7px;font-size:.72rem;letter-spacing:.08em}
+.tabs{display:flex;gap:6px;background:var(--strip-bg);padding:4px;border-radius:10px;border:1px solid var(--border)}
+.tab-btn{border:0;background:transparent;padding:7px 14px;font-weight:600;color:var(--muted);border-radius:7px}
+.tab-btn:hover{background:var(--panel);color:var(--text)}
+.tab-btn.active{background:var(--accent);color:var(--accent-ink)}
+.tab-btn.active:hover{background:var(--accent-hover);color:var(--accent-ink)}
+.main{max-width:1400px;margin:0 auto;padding:20px clamp(14px,3vw,28px) 48px}
+.view{display:flex;flex-direction:column;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+.panel-title{margin:0;font-size:1rem;font-weight:800;letter-spacing:-.01em}
+.field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.field-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.check-line{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+.field-row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+.field-grow{flex:1 1 320px}
+.search-line,.inline-row,.add-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.search-line input{flex:1 1 200px;min-width:0}
+.inline-row input[type="text"]{flex:1 1 240px}
+.add-row{align-items:flex-end}
+.add-row .field{flex:1 1 160px}
+.browse-controls{display:flex;flex-direction:column;gap:14px}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{background:var(--chip-bg);border:1px solid var(--border);border-radius:999px;padding:6px 12px;font-size:.85rem;color:var(--text)}
+.chip:hover{background:var(--card-hover);border-color:var(--border-strong)}
+.chip.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.chip.active:hover{background:var(--accent-hover)}
+.selection-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px}
+.selected-count{font-weight:600;margin-right:auto;color:var(--text)}
+.status-line{min-height:1.2em;margin:0;font-size:.88rem;color:var(--muted)}
+.status-line:empty{display:none}
+.hint{font-size:.82rem;color:var(--muted);margin:0}
+.empty-hint{color:var(--muted);text-align:center;padding:28px 12px;border:1px dashed var(--border-strong);border-radius:var(--radius);margin:0}
+.video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.video-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:280px;transition:border-color .15s,transform .15s,box-shadow .15s}
+.video-card:hover{border-color:var(--border-strong);transform:translateY(-2px);box-shadow:var(--shadow)}
+.video-card.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,var(--thumb-a),var(--thumb-b));overflow:hidden;display:flex;align-items:center;justify-content:center}
+.video-card .thumb{cursor:pointer}
+.thumb-img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .25s ease}
+.thumb-img.loaded{opacity:1}
+.thumb-img.failed{display:none}
+.thumb-placeholder{position:absolute;inset:0;background:linear-gradient(110deg,var(--shimmer-a) 30%,var(--shimmer-b) 50%,var(--shimmer-a) 70%);background-size:200% 100%;animation:shimmer 1.6s linear infinite}
+.thumb-loaded .thumb-placeholder,.thumb-failed .thumb-placeholder{display:none}
+.thumb-fallback{display:none;position:relative;z-index:1;color:var(--muted);font-size:.78rem;text-align:center;padding:4px}
+.thumb-failed .thumb-fallback{display:block}
+@keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.duration{position:absolute;right:7px;bottom:7px;background:var(--overlay-bg);color:var(--overlay-ink);font-size:.72rem;font-weight:700;padding:2px 6px;border-radius:5px;font-variant-numeric:tabular-nums}
+.video-title{margin:0;padding:11px 12px 6px;font-size:.94rem;line-height:1.35;font-weight:650;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;min-height:2.7em}
+.card-actions{display:flex;gap:7px;padding:8px 12px 12px;margin-top:auto}
+.card-actions button{flex:1;padding:7px 10px;font-size:.83rem}
+.card-select[aria-pressed="true"]{background:var(--selected-bg);border-color:var(--accent);color:var(--selected-ink)}
+.pager{display:flex;align-items:center;justify-content:center;gap:14px}
+.page-label{color:var(--muted);font-size:.9rem;font-variant-numeric:tabular-nums}
+.add-form{display:flex;flex-direction:column;gap:12px}
+.dest-row{display:flex;flex-direction:column;gap:7px}
+.downloads-toolbar{display:flex;flex-direction:column;gap:10px}
+.toolbar-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.toolbar-row select{width:auto;min-width:118px}
+.speed-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.filter-chip{display:inline-flex;align-items:center;gap:6px}
+.chip-count{font-size:.75em;opacity:.75;font-variant-numeric:tabular-nums}
+.dl-search-row{display:flex;gap:8px;align-items:center}
+.dl-search-row input{flex:1 1 220px;min-width:0}
+.downloads-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.downloads-summary{display:flex;flex-direction:column;gap:3px;min-width:0}
+.dest-line{margin:0;font-weight:650;overflow-wrap:anywhere}
+.counts-line{margin:0;font-size:.85rem;color:var(--muted)}
+.download-list{display:flex;flex-direction:column;gap:10px}
+.dl-row{display:flex;gap:12px;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:var(--radius);padding:12px;align-items:flex-start;transition:border-color .15s,background .15s}
+.dl-row:hover{background:var(--card-hover)}
+.dl-row.state-active{border-left-color:var(--accent)}
+.dl-row.state-queued{border-left-color:var(--blue)}
+.dl-row.state-done{border-left-color:var(--ok)}
+.dl-row.state-paused{border-left-color:var(--warn)}
+.dl-row.state-failed{border-left-color:var(--danger);background:var(--error-row-bg)}
+.dl-row.state-other{border-left-color:var(--border-strong)}
+.dl-row.busy{opacity:.72}
+.dl-thumb{width:80px;height:45px;aspect-ratio:auto;flex:0 0 80px;border-radius:6px;display:block}
+.dl-thumb .thumb-img{position:absolute;inset:0}
+.dl-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.dl-title{margin:0;font-size:.94rem;font-weight:650;overflow-wrap:anywhere;line-height:1.35}
+.dl-meta{margin:0;font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
+.dl-progress-wrap{display:flex;align-items:center;gap:10px}
+.dl-progress-wrap progress{flex:1}
+progress{width:100%;height:8px;accent-color:var(--accent);border:0;border-radius:999px;overflow:hidden;background:var(--strip-bg);display:block}
+progress::-webkit-progress-bar{background:var(--strip-bg);border-radius:999px}
+progress::-webkit-progress-value{background:linear-gradient(90deg,var(--accent),var(--blue));border-radius:999px}
+progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
+.dl-percent{font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums;min-width:3.2em;text-align:right}
+.dl-transfer{margin:0;font-size:.78rem;color:var(--muted)}
+.dl-error{margin:0;font-size:.82rem;color:var(--danger);background:var(--error-bg);border:1px solid var(--error-border);border-radius:6px;padding:5px 8px;overflow-wrap:anywhere}
+.dl-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:2px}
+.dl-actions button{padding:6px 11px;font-size:.8rem}
+.dl-remove:hover{border-color:var(--danger);color:var(--danger)}
+.settings-panel{display:flex;flex-direction:column;gap:18px}
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.banner{background:var(--banner-bg);border-bottom:1px solid var(--banner-border);color:var(--banner-ink);padding:10px 16px;text-align:center;font-weight:600}
+.banner-inline{border:1px solid var(--banner-border);border-radius:var(--radius);padding:10px 12px;text-align:left}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:700px){
+  .header-inner{padding:10px 14px;gap:10px}
+  .tabs{width:100%}
+  .tab-btn{flex:1;padding:8px;text-align:center}
+  .main{padding:14px 12px 36px}
+  .panel{padding:12px}
+  .field-row{flex-direction:column;align-items:stretch}
+  .selection-bar{padding:9px 10px}
+  .selected-count{flex:1 1 100%}
+  .video-grid{gap:12px}
+  .dl-row{gap:10px;padding:10px}
+}
+'''
+
+
+JS = r'''"use strict";
+const I18N = {
+  "en": {
+    "tabBrowse": "Browse", "tabDownloads": "Downloads", "tabSettings": "Settings", "tabsLabel": "Sections",
+    "siteLabel": "Site", "categoriesLabel": "Categories", "videosLabel": "Videos", "pagerLabel": "Pagination",
+    "searchLabel": "Search query", "searchPlaceholder": "Search videos…", "search": "Search", "selectedCount": "{n} selected",
+    "downloadSelected": "Download selected", "clearSelection": "Clear selection", "prev": "Previous", "next": "Next",
+    "pageN": "Page {n}", "loading": "Loading…", "noCategories": "No categories", "noResults": "No results",
+    "blocked": "Access blocked — try another mirror or later.", "noPreview": "No preview", "select": "Select", "selected": "Selected",
+    "download": "Download", "urlsLabel": "Video URLs (one per line)", "urlsPlaceholder": "Paste one URL per line", "urlsRequired": "Enter at least one URL",
+    "addDownloads": "Add downloads", "resolutionLabel": "Resolution", "resHighest": "Highest", "resLowest": "Lowest",
+    "downloadingTo": "Downloading to: {dest}", "countsLine": "{total} total · {active} active · {pending} pending", "clearFinished": "Clear finished", "downloadsEmpty": "No downloads yet.",
+    "downloadListLabel": "Download list", "downloadProgress": "Download progress", "destLabel": "Download folder", "save": "Save",
+    "chooseFolder": "Choose folder…", "openFolder": "Open folder", "chooseFolderFailed": "Could not choose folder", "openFolderFailed": "Could not open folder",
+    "workersLabel": "Segment workers", "concurrencyLabel": "Concurrent downloads", "languageLabel": "Language", "invalidWorkers": "Workers must be 1–16",
+    "invalidConcurrency": "Concurrency must be 1–32", "fastEngineLabel": "Fast engine (multi-connection)", "fastConnectionsLabel": "Peak connections", "invalidFastConnections": "Connections must be 4–64", "saved": "Saved", "actionPause": "Pause", "actionResume": "Resume",
+    "actionRetry": "Retry", "remove": "Remove", "authError": "Session expired. Please reopen the app.", "noToken": "Missing access token. Reopen the app from the launcher.",
+    "requestFailed": "Request failed",
+    "generalHeading": "General", "downloadHeading": "Download", "subtitlesHeading": "Subtitles", "proxyHeading": "Proxy", "cfHeading": "Cloudflare override",
+    "themeLabel": "Theme", "themeSystem": "System", "themeLight": "Light", "themeDark": "Dark",
+    "filenameModeLabel": "Filename mode", "filenameFullTitle": "Full title", "filenameCodeOnly": "Code only",
+    "filenameTemplateLabel": "Filename template", "filenameTemplateRequired": "Enter a filename template",
+    "speedLimitLabel": "Speed limit (Mbps)", "invalidSpeedLimit": "Speed limit must be 0–10000",
+    "autoRetryLabel": "Auto retry count", "invalidAutoRetry": "Auto retry must be 0–10",
+    "minFreeLabel": "Minimum free space (GB)", "invalidMinFree": "Minimum free space must be 0–1024",
+    "notifyLabel": "Notify when complete",
+    "subtitleLabel": "Subtitle", "subtitleNone": "Off", "subtitleJa": "Japanese (JA)", "subtitleEn": "English (EN)", "subtitleZh": "Chinese (ZH)", "subtitleAll": "JA+EN+ZH (all)",
+    "recognitionQualityLabel": "Recognition quality", "rqAuto": "Auto", "rqQuality": "Quality", "rqBalanced": "Balanced", "rqFast": "Fast",
+    "proxyUrlLabel": "Proxy URL", "useSystemProxy": "Use Windows proxy", "clearProxy": "Clear",
+    "proxyManual": "Manual proxy enabled", "proxySystemDetected": "Using Windows system proxy: {url}",
+    "proxySystemPac": "Windows proxy uses a PAC/script URL; set a manual proxy.", "proxySystemInvalid": "Windows proxy settings are invalid.",
+    "proxySystemDisabled": "No Windows proxy configured.", "proxyDirect": "Direct connection (no proxy)",
+    "cfHostLabel": "Host", "cfLoad": "Load", "cfCookieLabel": "cf_clearance cookie", "cfUserAgentLabel": "User-Agent", "cfClear": "Clear",
+    "cfHosts": "Saved overrides: {hosts}", "cfNone": "No overrides saved", "cfHostRequired": "Enter a host first",
+    "saveToLabel": "Save to", "browseShort": "Browse…", "openShort": "Open", "clearSearch": "Clear search",
+    "downloadAll": "Download all", "speedLimitShort": "Speed limit", "unlimited": "Unlimited",
+    "pauseAll": "Pause all", "cancelAll": "Cancel all", "clearList": "Clear list",
+    "subtitleLocal": "Add local videos", "importUrls": "Import URL file…", "pasteUrls": "Paste URLs", "exportQueue": "Export queue",
+    "queueFilterAll": "All", "queueFilterActive": "Active", "queueFilterQueued": "Queued",
+    "queueFilterFailed": "Failed", "queueFilterDone": "Done", "queueFilterPaused": "Paused",
+    "queueSearchPlaceholder": "Search queue…", "dlNoMatches": "No downloads match the current filter.",
+    "dlFooterDone": "Done {done} · Showing {shown} / {total}",
+    "startedCount": "Started {n} downloads", "pausedCount": "Paused {n} downloads",
+    "cancelAllConfirm": "Cancel all active and pending downloads?", "clearQueueConfirm": "Clear the entire download list?",
+    "exportComplete": "Queue exported", "pasteUnavailable": "Clipboard is unavailable.",
+    "subtitleLocalNeedMode": "Enable a subtitle mode in Settings first."
+  },
+  "zh": {
+    "tabBrowse": "浏览", "tabDownloads": "下载", "tabSettings": "设置", "tabsLabel": "分区",
+    "siteLabel": "站点", "categoriesLabel": "分类", "videosLabel": "视频", "pagerLabel": "分页",
+    "searchLabel": "搜索关键词", "searchPlaceholder": "搜索视频…", "search": "搜索", "selectedCount": "已选 {n} 项",
+    "downloadSelected": "下载所选", "clearSelection": "清除所选", "prev": "上一页", "next": "下一页",
+    "pageN": "第 {n} 页", "loading": "加载中…", "noCategories": "没有分类", "noResults": "没有结果",
+    "blocked": "访问被拦截，请稍后或更换镜像重试。", "noPreview": "无预览", "select": "选择", "selected": "已选择",
+    "download": "下载", "urlsLabel": "视频网址（每行一个）", "urlsPlaceholder": "粘贴视频网址，每行一个", "urlsRequired": "请至少输入一个网址",
+    "addDownloads": "添加下载", "resolutionLabel": "分辨率", "resHighest": "最高", "resLowest": "最低",
+    "downloadingTo": "下载目录：{dest}", "countsLine": "共 {total} 项 · 进行中 {active} · 等待 {pending}", "clearFinished": "清除已完成", "downloadsEmpty": "暂无下载任务。",
+    "downloadListLabel": "下载列表", "downloadProgress": "下载进度", "destLabel": "下载目录", "save": "保存",
+    "chooseFolder": "选择文件夹…", "openFolder": "打开文件夹", "chooseFolderFailed": "无法选择文件夹", "openFolderFailed": "无法打开文件夹",
+    "workersLabel": "分段线程", "concurrencyLabel": "同时下载数", "languageLabel": "语言", "invalidWorkers": "线程数需在 1–16 之间",
+    "invalidConcurrency": "同时下载数需在 1–32 之间", "fastEngineLabel": "高速引擎（多连接分段）", "fastConnectionsLabel": "峰值连接数", "invalidFastConnections": "连接数需在 4–64 之间", "saved": "已保存", "actionPause": "暂停", "actionResume": "继续",
+    "actionRetry": "重试", "remove": "移除", "authError": "会话已失效，请重新打开应用。", "noToken": "缺少访问令牌，请从启动器重新打开应用。",
+    "requestFailed": "请求失败",
+    "generalHeading": "常规", "downloadHeading": "下载", "subtitlesHeading": "字幕", "proxyHeading": "代理", "cfHeading": "Cloudflare 覆盖",
+    "themeLabel": "主题", "themeSystem": "跟随系统", "themeLight": "浅色", "themeDark": "深色",
+    "filenameModeLabel": "文件命名方式", "filenameFullTitle": "完整标题", "filenameCodeOnly": "仅番号",
+    "filenameTemplateLabel": "文件名模板", "filenameTemplateRequired": "请输入文件名模板",
+    "speedLimitLabel": "限速（Mbps）", "invalidSpeedLimit": "限速需在 0–10000 之间",
+    "autoRetryLabel": "自动重试次数", "invalidAutoRetry": "自动重试次数需在 0–10 之间",
+    "minFreeLabel": "最小剩余空间（GB）", "invalidMinFree": "最小剩余空间需在 0–1024 之间",
+    "notifyLabel": "完成后通知",
+    "subtitleLabel": "字幕", "subtitleNone": "关闭", "subtitleJa": "日语（JA）", "subtitleEn": "英语（EN）", "subtitleZh": "中文（ZH）", "subtitleAll": "全部（JA+EN+ZH）",
+    "recognitionQualityLabel": "识别质量", "rqAuto": "自动", "rqQuality": "高质量", "rqBalanced": "均衡", "rqFast": "快速",
+    "proxyUrlLabel": "代理地址", "useSystemProxy": "使用 Windows 代理", "clearProxy": "清除",
+    "proxyManual": "已启用手动代理", "proxySystemDetected": "正在使用 Windows 系统代理：{url}",
+    "proxySystemPac": "Windows 代理使用 PAC/脚本地址，请改用手动代理。", "proxySystemInvalid": "Windows 代理设置无效。",
+    "proxySystemDisabled": "未配置 Windows 系统代理。", "proxyDirect": "直接连接（不使用代理）",
+    "cfHostLabel": "主机", "cfLoad": "加载", "cfCookieLabel": "cf_clearance Cookie", "cfUserAgentLabel": "User-Agent（用户代理）", "cfClear": "清除",
+    "cfHosts": "已保存的覆盖：{hosts}", "cfNone": "未保存任何覆盖", "cfHostRequired": "请先输入主机名",
+    "saveToLabel": "保存到", "browseShort": "浏览…", "openShort": "打开", "clearSearch": "清除搜索",
+    "downloadAll": "全部下载", "speedLimitShort": "限速", "unlimited": "不限速",
+    "pauseAll": "全部暂停", "cancelAll": "全部取消", "clearList": "清空",
+    "subtitleLocal": "旧视频字幕", "importUrls": "导入网址", "pasteUrls": "粘贴网址", "exportQueue": "导出列表",
+    "queueFilterAll": "全部", "queueFilterActive": "进行中", "queueFilterQueued": "排队中",
+    "queueFilterFailed": "失败", "queueFilterDone": "历史记录", "queueFilterPaused": "已暂停",
+    "queueSearchPlaceholder": "搜索队列…", "dlNoMatches": "没有符合当前筛选的下载任务。",
+    "dlFooterDone": "已完成 {done} · 显示 {shown} / 共 {total}",
+    "startedCount": "已开始 {n} 个下载", "pausedCount": "已暂停 {n} 个下载",
+    "cancelAllConfirm": "取消所有进行中和等待中的下载？", "clearQueueConfirm": "清空整个下载列表？",
+    "exportComplete": "队列已导出", "pasteUnavailable": "剪贴板不可用。",
+    "subtitleLocalNeedMode": "请先在设置中启用字幕模式。"
+  }
+};
+
+const POLL_MS = 2000;
+const THUMB_CONCURRENCY = 4;
+const THUMB_CACHE_MAX = 300;
+const ACTION_KEYS = {"pause": "actionPause", "resume": "actionResume", "retry": "actionRetry"};
+const DL_CATEGORIES = ["active", "queued", "failed", "done", "paused", "other"];
+const DL_FILTERS = ["all", "active", "queued", "failed", "done", "paused"];
+const PREF_FIELD_KEYS = [
+  "dest", "resolution", "max_workers", "concurrency", "lang", "theme",
+  "filename_mode", "filename_template", "speed_limit_mbps", "auto_retry_count",
+  "minimum_free_gb", "notify_on_complete", "subtitle", "recognition_quality", "proxy_url",
+  "fast_engine", "fast_connections"
+];
+const $ = id => document.getElementById(id);
+
+function hasBridge(name) {
+  const bridge = window.pywebview && window.pywebview.api;
+  return Boolean(bridge && typeof bridge[name] === "function");
+}
+
+const state = {
+  token: "",
+  initialUrl: "",
+  lang: "en",
+  langCode: "en",
+  tab: "browse",
+  sites: [],
+  languages: [],
+  prefs: {},
+  themeQuery: null,
+  cfHosts: [],
+  cfLoaded: false,
+  site: "",
+  mode: "",
+  base: "",
+  searchQuery: "",
+  page: 1,
+  hasNext: false,
+  pageLoading: false,
+  categories: [],
+  selected: new Set(),
+  selectedMeta: new Map(),
+  selectionBusy: false,
+  generation: 0,
+  catSeq: 0,
+  searchSeq: 0,
+  pageSeq: 0,
+  cardByUrl: new Map(),
+  thumbCache: new Map(),
+  thumbFailed: new Set(),
+  thumbHigh: [],
+  thumbLow: [],
+  thumbActive: 0,
+  thumbObserver: null,
+  thumbInfo: new WeakMap(),
+  authStopped: false,
+  pollStopped: false,
+  pollTimer: null,
+  pollInFlight: false,
+  pollQueued: false,
+  snapshot: null,
+  snapshotEpoch: 0,
+  rows: new Map(),
+  dlFilter: "all",
+  dlQuery: "",
+  settingsTimer: null,
+  browseStatus: null,
+  categoriesStatus: null,
+  addStatus: null,
+  downloadsStatus: null,
+  settingsStatus: null,
+  authStatus: null
+};
+
+function normalizeLang(lang) { return lang === "zh" || lang === "zh-Hans" ? "zh" : "en"; }
+
+function t(key, vars) {
+  let text = (I18N[state.lang] || I18N.en)[key];
+  if (text === undefined) text = I18N.en[key];
+  if (text === undefined) text = key;
+  if (vars) for (const name of Object.keys(vars)) text = text.split("{" + name + "}").join(String(vars[name]));
+  return text;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function renderStatus(node, status) {
+  if (node) node.textContent = !status ? "" : (status.raw !== undefined ? status.raw : t(status.key, status.vars));
+}
+
+function patchText(ref, key, node, value) {
+  if (ref.lastText[key] === value) return;
+  ref.lastText[key] = value;
+  node.textContent = value;
+}
+
+function setBrowseStatus(status) { state.browseStatus = status; renderStatus($("browseStatus"), status); }
+function setCategoryStatus(status) { state.categoriesStatus = status; renderStatus($("catStatus"), status); }
+function setAddStatus(status) { state.addStatus = status; renderStatus($("addStatus"), status); }
+function setDownloadsStatus(status) { state.downloadsStatus = status; renderStatus($("downloadsStatus"), status); }
+function setSettingsStatus(status) { state.settingsStatus = status; renderStatus($("settingsStatus"), status); }
+function setAuthBanner(status) {
+  state.authStatus = status;
+  renderStatus($("authMessage"), status);
+  $("authBanner").hidden = !status;
+}
+
+function parseLaunchHash() {
+  const result = {token: "", url: ""};
+  const raw = (window.location.hash || "").replace(/^#/, "");
+  if (!raw) return result;
+  let params;
+  try { params = new URLSearchParams(raw); } catch (_error) { return result; }
+  result.token = params.get("t") || "";
+  result.url = params.get("url") || "";
+  return result;
+}
+
+function eraseHash() {
+  if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+}
+
+function clearPollTimer() {
+  if (state.pollTimer !== null) { clearTimeout(state.pollTimer); state.pollTimer = null; }
+}
+
+function stopPolling() {
+  clearPollTimer();
+  state.pollQueued = false;
+}
+
+function authFailure() {
+  if (state.authStopped) return;
+  state.authStopped = true;
+  state.pollStopped = true;
+  state.token = "";
+  stopPolling();
+  state.generation++;
+  if (state.thumbObserver) { state.thumbObserver.disconnect(); state.thumbObserver = null; }
+  state.thumbHigh = [];
+  state.thumbLow = [];
+  setAuthBanner({key: "authError"});
+}
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: "POST", cache: "no-store", credentials: "omit",
+    headers: {"Authorization": "Bearer " + state.token, "Content-Type": "application/json"},
+    body: JSON.stringify(body || {})
+  });
+  if (response.status === 401) {
+    authFailure();
+    const error = new Error(t("authError"));
+    error.auth = true;
+    error.status = 401;
+    throw error;
+  }
+  let data = null;
+  try { data = await response.json(); } catch (_error) { data = null; }
+  if (!response.ok) {
+    const message = data && typeof data.error === "string" && data.error ? data.error : t("requestFailed");
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  if (data === null || typeof data !== "object") throw new Error(t("requestFailed"));
+  return data;
+}
+
+function schedulePoll(delay) {
+  clearPollTimer();
+  if (!state.token || state.authStopped || state.pollStopped) return;
+  state.pollTimer = setTimeout(() => { state.pollTimer = null; pollDownloads(); }, delay);
+}
+
+function resetPoll() { schedulePoll(POLL_MS); }
+
+async function pollDownloads() {
+  if (!state.token || state.authStopped || state.pollStopped) return;
+  if (state.pollInFlight) { state.pollQueued = true; return; }
+  state.pollInFlight = true;
+  state.pollQueued = false;
+  const epoch = state.snapshotEpoch;
+  let keepGoing = true;
+  try {
+    const snapshot = await api("/api/downloads", {});
+    if (epoch === state.snapshotEpoch) applyDownloads(snapshot);
+  } catch (error) {
+    if (error && (error.status === 401 || error.status === 403)) {
+      state.pollStopped = true;
+      keepGoing = false;
+      clearPollTimer();
+    } else if (error && !error.auth) {
+      setDownloadsStatus({raw: error.message});
+    }
+  } finally {
+    state.pollInFlight = false;
+    if (keepGoing && !state.authStopped && !state.pollStopped && state.token) {
+      if (state.pollQueued) { state.pollQueued = false; schedulePoll(0); }
+      else schedulePoll(POLL_MS);
+    }
+  }
+}
+
+function useSnapshot(data) {
+  if (data && data.downloads) { applyDownloads(data.downloads); resetPoll(); }
+}
+
+function renderDownloadsHeader() {
+  const snapshot = state.snapshot || {};
+  const prefs = state.prefs || {};
+  const dest = (typeof snapshot.dest === "string" && snapshot.dest) || (typeof prefs.dest === "string" ? prefs.dest : "");
+  $("destLine").textContent = t("downloadingTo", {dest});
+  const items = Array.isArray(snapshot.items) ? snapshot.items : [];
+  const total = Number.isFinite(Number(snapshot.total)) ? Number(snapshot.total) : items.length;
+  const counts = snapshot.counts && typeof snapshot.counts === "object" ? snapshot.counts : {};
+  const active = Number.isFinite(Number(counts.active)) ? Number(counts.active) : 0;
+  const pending = Number.isFinite(Number(counts.pending)) ? Number(counts.pending) : 0;
+  $("downloadCounts").textContent = t("countsLine", {total, active, pending});
+}
+
+function applyDownloads(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return;
+  state.snapshot = snapshot;
+  state.snapshotEpoch++;
+  const saveError = typeof snapshot.save_error === "string" ? snapshot.save_error : "";
+  const saveNode = $("saveError");
+  saveNode.textContent = saveError;
+  saveNode.hidden = !saveError;
+  const items = Array.isArray(snapshot.items) ? snapshot.items : [];
+  mergeDownloadRows(items);
+  applyDownloadFilter();
+}
+
+function itemCategory(item) {
+  return item && typeof item.category === "string" && DL_CATEGORIES.includes(item.category) ? item.category : "other";
+}
+
+function applyDownloadFilter() {
+  renderDownloadsHeader();
+  const snapshot = state.snapshot || {};
+  const rawItems = Array.isArray(snapshot.items) ? snapshot.items : [];
+  const items = rawItems.filter(item => item && typeof item.url === "string" && item.url);
+  const nodes = {
+    all: $("cntAll"), active: $("cntActive"), queued: $("cntQueued"),
+    failed: $("cntFailed"), done: $("cntDone"), paused: $("cntPaused")
+  };
+  const counts = {all: items.length, active: 0, queued: 0, failed: 0, done: 0, paused: 0};
+  for (const item of items) {
+    const category = itemCategory(item);
+    if (category !== "other" && Object.prototype.hasOwnProperty.call(counts, category)) counts[category]++;
+  }
+  for (const name of DL_FILTERS) if (nodes[name]) nodes[name].textContent = String(counts[name] || 0);
+  const filter = DL_FILTERS.includes(state.dlFilter) ? state.dlFilter : "all";
+  state.dlFilter = filter;
+  for (const chip of $("dlFilters").querySelectorAll(".filter-chip")) {
+    const on = chip.dataset.filter === filter;
+    chip.classList.toggle("active", on);
+    chip.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  const terms = String(state.dlQuery || "").toLowerCase().split(/\s+/).filter(Boolean);
+  let visible = 0;
+  for (const item of items) {
+    const ref = state.rows.get(item.url);
+    if (!ref) continue;
+    let match = filter === "all" || itemCategory(item) === filter;
+    if (match && terms.length) {
+      const text = [item.site, item.name, item.url].map(value => typeof value === "string" ? value : "").join(" ").toLowerCase();
+      for (const term of terms) { if (!text.includes(term)) { match = false; break; } }
+    }
+    if (ref.root.hidden !== !match) ref.root.hidden = !match;
+    if (match) visible++;
+  }
+  let done = 0;
+  for (const item of items) if (itemCategory(item) === "done") done++;
+  const total = items.length;
+  $("dlFooter").textContent = t("dlFooterDone", {done, shown: visible, total});
+  const noMatches = $("dlNoMatches");
+  const showNoMatches = total > 0 && visible === 0;
+  if (noMatches.hidden !== !showNoMatches) noMatches.hidden = !showNoMatches;
+  $("downloadsEmpty").hidden = total > 0;
+}
+
+function markThumbFailed(img) {
+  img.classList.add("failed");
+  img.hidden = true;
+  const box = img.parentElement;
+  if (box) box.classList.add("thumb-failed");
+}
+
+function applyThumb(img, objectUrl) {
+  if (img.dataset.thumbLoaded === "1") return;
+  img.dataset.thumbLoaded = "1";
+  img.addEventListener("load", () => {
+    img.classList.add("loaded");
+    const box = img.parentElement;
+    if (box) box.classList.add("thumb-loaded");
+  }, {once: true});
+  img.addEventListener("error", () => markThumbFailed(img), {once: true});
+  img.src = objectUrl;
+}
+
+function cacheThumb(url, objectUrl) {
+  const existing = state.thumbCache.get(url);
+  if (existing && existing !== objectUrl) URL.revokeObjectURL(existing);
+  state.thumbCache.delete(url);
+  state.thumbCache.set(url, objectUrl);
+  while (state.thumbCache.size > THUMB_CACHE_MAX) {
+    const oldestKey = state.thumbCache.keys().next().value;
+    const oldestUrl = state.thumbCache.get(oldestKey);
+    state.thumbCache.delete(oldestKey);
+    URL.revokeObjectURL(oldestUrl);
+  }
+}
+
+function isThumbTaskCurrent(task) {
+  return !state.authStopped && (task.gen === null || task.gen === state.generation);
+}
+
+function nextThumbTask() {
+  if (state.thumbHigh.length) return state.thumbHigh.shift();
+  if (state.thumbLow.length) return state.thumbLow.shift();
+  return null;
+}
+
+function enqueueThumb(url, site, img, gen, priority) {
+  if (!url || state.thumbFailed.has(url)) { markThumbFailed(img); return; }
+  if (state.thumbCache.has(url)) { applyThumb(img, state.thumbCache.get(url)); return; }
+  const task = {url, site: site || "", img, gen, priority};
+  if (priority === 0) state.thumbHigh.push(task);
+  else state.thumbLow.push(task);
+  drainThumbs();
+}
+
+function drainThumbs() {
+  while (state.thumbActive < THUMB_CONCURRENCY) {
+    const task = nextThumbTask();
+    if (!task) return;
+    state.thumbActive++;
+    runThumbTask(task).catch(() => {}).finally(() => { state.thumbActive--; drainThumbs(); });
+  }
+}
+
+async function runThumbTask(task) {
+  if (!isThumbTaskCurrent(task)) return;
+  if (state.thumbCache.has(task.url)) { applyThumb(task.img, state.thumbCache.get(task.url)); return; }
+  if (state.thumbFailed.has(task.url)) { markThumbFailed(task.img); return; }
+  const response = await fetch("/api/thumb", {
+    method: "POST", cache: "no-store", credentials: "omit",
+    headers: {"Authorization": "Bearer " + state.token, "Content-Type": "application/json"},
+    body: JSON.stringify({url: task.url, site: task.site})
+  });
+  if (response.status === 401) { authFailure(); return; }
+  if (!response.ok) {
+    if (response.status === 404 || response.status === 403) state.thumbFailed.add(task.url);
+    if (isThumbTaskCurrent(task)) markThumbFailed(task.img);
+    return;
+  }
+  const blob = await response.blob();
+  if (!isThumbTaskCurrent(task)) return;
+  if (!blob || !blob.size) {
+    state.thumbFailed.add(task.url);
+    markThumbFailed(task.img);
+    return;
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  cacheThumb(task.url, objectUrl);
+  applyThumb(task.img, objectUrl);
+}
+
+function handleThumbIntersections(entries, observer) {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    observer.unobserve(entry.target);
+    const info = state.thumbInfo.get(entry.target);
+    if (!info) continue;
+    state.thumbInfo.delete(entry.target);
+    if (info.gen !== state.generation) continue;
+    enqueueThumb(info.url, info.site, entry.target, info.gen, 0);
+  }
+}
+
+function bumpGeneration() {
+  state.generation++;
+  if (state.thumbObserver) { state.thumbObserver.disconnect(); state.thumbObserver = null; }
+  state.thumbHigh = [];
+  state.thumbInfo = new WeakMap();
+  state.thumbFailed.clear();
+  if (!state.authStopped && typeof IntersectionObserver === "function") {
+    state.thumbObserver = new IntersectionObserver(handleThumbIntersections, {root: null, rootMargin: "200px 0px", threshold: 0.01});
+  }
+  return state.generation;
+}
+
+function buildThumbBox(extraClass) {
+  const box = el("div", extraClass ? "thumb " + extraClass : "thumb");
+  const placeholder = el("span", "thumb-placeholder");
+  placeholder.setAttribute("aria-hidden", "true");
+  const img = el("img", "thumb-img");
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.alt = "";
+  const fallback = el("span", "thumb-fallback", t("noPreview"));
+  fallback.setAttribute("data-i18n", "noPreview");
+  box.append(placeholder, img, fallback);
+  return {box, img};
+}
+
+function actionLabel(action) {
+  const key = ACTION_KEYS[action];
+  return key ? t(key) : "";
+}
+
+function createDownloadRow(item) {
+  const root = el("article", "dl-row");
+  root.setAttribute("aria-busy", "false");
+  const ref = {
+    root, item, title: null, meta: null, progressWrap: null, progress: null, percent: null,
+    transfer: null, error: null, folder: null, primary: null, remove: null, busy: false, category: "",
+    primaryAction: "", showProgress: false, lastProgress: null, lastText: Object.create(null)
+  };
+  if (typeof item.thumbnail === "string" && item.thumbnail) {
+    const thumb = buildThumbBox("dl-thumb");
+    root.append(thumb.box);
+    enqueueThumb(item.thumbnail, item.site || "", thumb.img, null, 1);
+  }
+  const main = el("div", "dl-main");
+  ref.title = el("h3", "dl-title");
+  ref.meta = el("p", "dl-meta");
+  ref.progressWrap = el("div", "dl-progress-wrap");
+  ref.progress = document.createElement("progress");
+  ref.progress.max = 100;
+  ref.progress.setAttribute("aria-label", t("downloadProgress"));
+  ref.percent = el("span", "dl-percent");
+  ref.progressWrap.append(ref.progress, ref.percent);
+  ref.progressWrap.hidden = true;
+  ref.transfer = el("p", "dl-transfer");
+  ref.transfer.hidden = true;
+  ref.error = el("p", "dl-error");
+  ref.error.hidden = true;
+  ref.error.setAttribute("role", "alert");
+  const actions = el("div", "dl-actions");
+  ref.folder = el("button", "dl-folder", t("openShort"));
+  ref.folder.type = "button";
+  ref.folder.hidden = true;
+  ref.primary = el("button", "dl-primary");
+  ref.primary.type = "button";
+  ref.primary.hidden = true;
+  ref.remove = el("button", "dl-remove", t("remove"));
+  ref.remove.type = "button";
+  actions.append(ref.folder, ref.primary, ref.remove);
+  main.append(ref.title, ref.meta, ref.progressWrap, ref.transfer, ref.error, actions);
+  root.append(main);
+  ref.folder.addEventListener("click", () => {
+    const dest = ref.item && typeof ref.item.dest === "string" ? ref.item.dest : "";
+    if (dest && hasBridge("open_folder")) openFolderPath(dest);
+  });
+  ref.primary.addEventListener("click", () => {
+    if (!ref.item || ref.busy) return;
+    const action = typeof ref.item.primary_action === "string" ? ref.item.primary_action : "";
+    if (action) runDownloadAction(ref.item.url, action, ref);
+  });
+  ref.remove.addEventListener("click", () => {
+    if (ref.item && !ref.busy) runDownloadAction(ref.item.url, "remove", ref);
+  });
+  return ref;
+}
+
+function openFolderPath(dest) {
+  try {
+    const result = window.pywebview.api.open_folder(dest);
+    if (result && typeof result.catch === "function") {
+      result.catch(error => setDownloadsStatus({raw: error && error.message ? error.message : t("openFolderFailed")}));
+    }
+  } catch (error) {
+    setDownloadsStatus({raw: error && error.message ? error.message : t("openFolderFailed")});
+  }
+}
+
+function setRowBusy(ref, busy) {
+  ref.root.classList.toggle("busy", busy);
+  ref.root.setAttribute("aria-busy", busy ? "true" : "false");
+  ref.primary.disabled = busy;
+  ref.folder.disabled = busy;
+  ref.remove.disabled = busy;
+}
+
+function patchDownloadRow(ref, item) {
+  ref.item = item;
+  const category = itemCategory(item);
+  if (ref.category !== category) {
+    for (const name of DL_CATEGORIES) ref.root.classList.remove("state-" + name);
+    ref.root.classList.add("state-" + category);
+    ref.category = category;
+  }
+  const titleText = typeof item.name === "string" && item.name ? item.name : String(item.url || "");
+  patchText(ref, "title", ref.title, titleText);
+  const metaParts = [];
+  if (item.state_label) metaParts.push(String(item.state_label));
+  const siteText = item.site_name || item.site;
+  if (siteText) metaParts.push(String(siteText));
+  if (item.resolution) metaParts.push(String(item.resolution));
+  patchText(ref, "meta", ref.meta, metaParts.join(" · "));
+  const progress = Number(item.progress);
+  const showProgress = Boolean(item.active && Number.isFinite(progress) && progress > 0);
+  if (ref.showProgress !== showProgress) { ref.showProgress = showProgress; ref.progressWrap.hidden = !showProgress; }
+  if (showProgress) {
+    const pct = Math.max(0, Math.min(100, progress));
+    const display = (Number.isInteger(pct) ? String(pct) : pct.toFixed(1)) + "%";
+    if (ref.lastProgress !== pct) { ref.lastProgress = pct; ref.progress.value = pct; }
+    patchText(ref, "percent", ref.percent, display);
+  } else {
+    patchText(ref, "percent", ref.percent, "");
+  }
+  const transferParts = [];
+  if (item.speed) transferParts.push(String(item.speed));
+  if (item.eta) transferParts.push(String(item.eta));
+  const transferText = transferParts.join(" · ");
+  patchText(ref, "transfer", ref.transfer, transferText);
+  if (ref.transfer.hidden !== !transferText) ref.transfer.hidden = !transferText;
+  const errorText = typeof item.error_text === "string" ? item.error_text : "";
+  patchText(ref, "error", ref.error, errorText);
+  if (ref.error.hidden !== !errorText) ref.error.hidden = !errorText;
+  const action = typeof item.primary_action === "string" ? item.primary_action : "";
+  const visibleAction = action && ACTION_KEYS[action] ? action : "";
+  if (ref.primaryAction !== visibleAction) {
+    ref.primaryAction = visibleAction;
+    ref.primary.hidden = !visibleAction;
+    ref.primary.textContent = visibleAction ? actionLabel(visibleAction) : "";
+  }
+  const dest = typeof item.dest === "string" ? item.dest : "";
+  const showFolder = Boolean(dest) && hasBridge("open_folder");
+  if (ref.folder.hidden !== !showFolder) ref.folder.hidden = !showFolder;
+  patchText(ref, "folder", ref.folder, t("openShort"));
+}
+
+function mergeDownloadRows(items) {
+  const list = $("downloadList");
+  const seen = new Set();
+  let anchor = list.firstChild;
+  for (const item of items) {
+    if (!item || typeof item.url !== "string" || !item.url) continue;
+    const url = item.url;
+    seen.add(url);
+    let ref = state.rows.get(url);
+    if (!ref) {
+      ref = createDownloadRow(item);
+      state.rows.set(url, ref);
+    }
+    if (ref.root !== anchor) list.insertBefore(ref.root, anchor);
+    else anchor = anchor.nextSibling;
+    patchDownloadRow(ref, item);
+  }
+  for (const [url, ref] of Array.from(state.rows.entries())) {
+    if (seen.has(url)) continue;
+    ref.root.remove();
+    state.rows.delete(url);
+  }
+}
+
+async function runDownloadAction(url, action, ref) {
+  if (typeof url !== "string" || !url) return;
+  if (ref && ref.busy) return;
+  if (ref) {
+    ref.busy = true;
+    setRowBusy(ref, true);
+  }
+  try {
+    const data = await api("/api/downloads/action", {url, action});
+    if (data.message) setDownloadsStatus({raw: data.message});
+    useSnapshot(data);
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error.message});
+  } finally {
+    if (ref) {
+      ref.busy = false;
+      setRowBusy(ref, false);
+    }
+  }
+}
+
+function updatePagerUI() {
+  $("pageLabel").textContent = t("pageN", {n: state.page || 1});
+  const loading = Boolean(state.pageLoading);
+  $("prevPage").disabled = loading || (state.page || 1) <= 1;
+  $("nextPage").disabled = loading || !state.hasNext;
+}
+
+function updateSelectionUI() {
+  $("selectedCount").textContent = t("selectedCount", {n: state.selected.size});
+  $("downloadSelected").disabled = state.selected.size === 0 || state.selectionBusy;
+  $("clearSelection").disabled = state.selected.size === 0;
+}
+
+function updateDynamicI18n() {
+  renderStatus($("browseStatus"), state.browseStatus);
+  renderStatus($("catStatus"), state.categoriesStatus);
+  renderStatus($("addStatus"), state.addStatus);
+  renderStatus($("downloadsStatus"), state.downloadsStatus);
+  renderStatus($("settingsStatus"), state.settingsStatus);
+  renderStatus($("authMessage"), state.authStatus);
+  updateSelectionUI();
+  updatePagerUI();
+  applyDownloadFilter();
+  renderProxyStatus();
+  renderCfStatus();
+  for (const card of state.cardByUrl.values()) {
+    card.selectBtn.textContent = t(state.selected.has(card.video.url) ? "selected" : "select");
+    card.downloadBtn.textContent = t("download");
+  }
+  for (const ref of state.rows.values()) {
+    if (!ref.item) continue;
+    if (ref.primaryAction) ref.primary.textContent = actionLabel(ref.primaryAction);
+    ref.remove.textContent = t("remove");
+    ref.folder.textContent = t("openShort");
+    ref.lastText.folder = t("openShort");
+    ref.progress.setAttribute("aria-label", t("downloadProgress"));
+  }
+}
+
+function applyI18n() {
+  document.documentElement.lang = state.lang === "zh" ? "zh-Hans" : "en";
+  for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.dataset.i18n);
+  for (const node of document.querySelectorAll("[data-i18n-placeholder]")) node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
+  for (const node of document.querySelectorAll("[data-i18n-aria-label]")) node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+  updateDynamicI18n();
+}
+
+function applyTheme() {
+  const prefs = state.prefs || {};
+  const pref = typeof prefs.theme === "string" && prefs.theme ? prefs.theme : "system";
+  let theme = pref;
+  if (pref !== "light" && pref !== "dark") {
+    theme = state.themeQuery && state.themeQuery.matches ? "light" : "dark";
+  }
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.setAttribute("content", theme);
+}
+
+function initTheme() {
+  if (typeof window.matchMedia === "function") {
+    state.themeQuery = window.matchMedia("(prefers-color-scheme: light)");
+    if (state.themeQuery && typeof state.themeQuery.addEventListener === "function") {
+      state.themeQuery.addEventListener("change", applyTheme);
+    }
+  }
+  applyTheme();
+}
+
+function updateSiteButtons() {
+  for (const btn of $("siteSelect").querySelectorAll(".site-btn")) {
+    const on = btn.dataset.site === state.site;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function buildSiteButtons() {
+  const frag = document.createDocumentFragment();
+  for (const site of state.sites) {
+    if (!site || typeof site.key !== "string") continue;
+    const btn = el("button", "chip site-btn", String(site.name || site.key));
+    btn.type = "button";
+    btn.dataset.site = site.key;
+    btn.setAttribute("aria-pressed", "false");
+    btn.addEventListener("click", () => { if (btn.dataset.site !== state.site) selectSite(btn.dataset.site); });
+    frag.append(btn);
+  }
+  $("siteSelect").replaceChildren(frag);
+  updateSiteButtons();
+}
+
+function updateCardSelectionState(card) {
+  const on = state.selected.has(card.video.url);
+  card.root.classList.toggle("selected", on);
+  card.selectBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  card.selectBtn.dataset.selected = on ? "1" : "0";
+  card.selectBtn.textContent = t(on ? "selected" : "select");
+}
+
+function clearSelectedVideos() {
+  state.selected.clear();
+  state.selectedMeta.clear();
+  for (const card of state.cardByUrl.values()) updateCardSelectionState(card);
+  updateSelectionUI();
+}
+
+function toggleSelect(video) {
+  const url = video.url;
+  if (typeof url !== "string" || !url) return;
+  if (state.selected.has(url)) {
+    state.selected.delete(url);
+    state.selectedMeta.delete(url);
+  } else {
+    state.selected.add(url);
+    state.selectedMeta.set(url, {title: String(video.title || ""), thumbnail: String(video.thumbnail || ""), url});
+  }
+  const card = state.cardByUrl.get(url);
+  if (card) updateCardSelectionState(card);
+  updateSelectionUI();
+}
+
+function selectSite(key) {
+  if (typeof key !== "string" || !key) return;
+  state.site = key;
+  state.mode = "";
+  state.base = "";
+  state.page = 1;
+  state.hasNext = false;
+  state.pageLoading = false;
+  $("searchInput").value = "";
+  clearSelectedVideos();
+  bumpGeneration();
+  updateSiteButtons();
+  updatePagerUI();
+  $("videoGrid").replaceChildren();
+  state.cardByUrl = new Map();
+  $("categoryList").replaceChildren();
+  setCategoryStatus(null);
+  setBrowseStatus(null);
+  loadCategories();
+}
+
+function updateCategoryActive() {
+  for (const btn of $("categoryList").querySelectorAll(".category-btn")) {
+    const on = state.mode === "category" && state.base !== "" && btn.dataset.url === state.base;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function buildCategoryButtons(categories) {
+  const frag = document.createDocumentFragment();
+  for (const cat of categories) {
+    if (!cat || typeof cat.url !== "string" || !cat.url) continue;
+    const btn = el("button", "chip category-btn", String(cat.name || cat.url));
+    btn.type = "button";
+    btn.dataset.url = cat.url;
+    btn.setAttribute("aria-pressed", "false");
+    btn.addEventListener("click", () => {
+      state.mode = "category";
+      state.base = btn.dataset.url;
+      state.page = 1;
+      state.hasNext = false;
+      updateCategoryActive();
+      loadPage(1);
+    });
+    frag.append(btn);
+  }
+  $("categoryList").replaceChildren(frag);
+  updateCategoryActive();
+}
+
+async function loadCategories() {
+  const site = state.site;
+  const seq = ++state.catSeq;
+  setCategoryStatus({key: "loading"});
+  try {
+    const data = await api("/api/categories", {site});
+    if (seq !== state.catSeq || site !== state.site) return;
+    const categories = Array.isArray(data.categories) ? data.categories : [];
+    buildCategoryButtons(categories);
+    if (typeof data.error === "string" && data.error) setCategoryStatus({raw: data.error});
+    else if (!categories.length) setCategoryStatus({key: "noCategories"});
+    else setCategoryStatus(null);
+    // Like the Tk UI, open the first category right away so the grid is never blank.
+    if (state.mode === "" && !state.base && categories.length) {
+      const first = $("categoryList").querySelector(".category-btn");
+      if (first) first.click();
+    }
+  } catch (error) {
+    if (seq !== state.catSeq || site !== state.site || error.auth) return;
+    setCategoryStatus({raw: error.message});
+  }
+}
+
+function buildVideoCard(video, site, gen) {
+  const root = el("article", "video-card");
+  root.dataset.url = video.url;
+  const thumb = buildThumbBox("video-thumb");
+  if (video.duration) thumb.box.append(el("span", "duration", String(video.duration)));
+  const title = el("h3", "video-title", String(video.title || video.url));
+  const actions = el("div", "card-actions");
+  const selectBtn = el("button", "card-select", t("select"));
+  selectBtn.type = "button";
+  selectBtn.setAttribute("aria-pressed", "false");
+  selectBtn.dataset.selected = "0";
+  const downloadBtn = el("button", "card-download primary", t("download"));
+  downloadBtn.type = "button";
+  actions.append(selectBtn, downloadBtn);
+  root.append(thumb.box, title, actions);
+  const card = {root, video, selectBtn, downloadBtn};
+  const toggle = () => toggleSelect(card.video);
+  thumb.box.addEventListener("click", toggle);
+  title.addEventListener("click", toggle);
+  selectBtn.addEventListener("click", toggle);
+  downloadBtn.addEventListener("click", async () => {
+    if (downloadBtn.disabled) return;
+    downloadBtn.disabled = true;
+    try {
+      const data = await api("/api/downloads/add", {urls: [video.url]});
+      if (data.message) setBrowseStatus({raw: data.message});
+      useSnapshot(data);
+    } catch (error) {
+      if (!error.auth) setBrowseStatus({raw: error.message});
+    } finally {
+      downloadBtn.disabled = false;
+    }
+  });
+  if (typeof video.thumbnail === "string" && video.thumbnail) {
+    state.thumbInfo.set(thumb.img, {url: video.thumbnail, site: site || "", gen});
+    if (state.thumbObserver) state.thumbObserver.observe(thumb.img);
+    else enqueueThumb(video.thumbnail, site || "", thumb.img, gen, 0);
+  } else {
+    markThumbFailed(thumb.img);
+  }
+  updateCardSelectionState(card);
+  return card;
+}
+
+function renderVideos(videos, site) {
+  const frag = document.createDocumentFragment();
+  const map = new Map();
+  const gen = state.generation;
+  for (const video of videos) {
+    if (!video || typeof video.url !== "string" || !video.url) continue;
+    const card = buildVideoCard(video, site, gen);
+    frag.append(card.root);
+    map.set(video.url, card);
+  }
+  state.cardByUrl = map;
+  $("videoGrid").replaceChildren(frag);
+  updateSelectionUI();
+}
+
+function applyPageResponse(data, site) {
+  const pageNumber = Number(data.page);
+  if (Number.isFinite(pageNumber) && pageNumber > 0) state.page = pageNumber;
+  state.hasNext = Boolean(data.has_next);
+  const videos = Array.isArray(data.videos) ? data.videos : [];
+  renderVideos(videos, typeof data.site === "string" && data.site ? data.site : site);
+  if (data.blocked) setBrowseStatus({key: "blocked"});
+  else if (typeof data.error === "string" && data.error) setBrowseStatus({raw: data.error});
+  else if (!videos.length) setBrowseStatus({key: "noResults"});
+  else setBrowseStatus(null);
+  updateCategoryActive();
+  updatePagerUI();
+}
+
+async function submitSearch() {
+  const query = $("searchInput").value.trim();
+  if (!query) return;
+  const site = state.site;
+  clearSelectedVideos();
+  state.mode = "search";
+  state.searchQuery = query;
+  state.base = "";
+  state.page = 1;
+  state.hasNext = false;
+  state.pageLoading = false;
+  const seq = ++state.searchSeq;
+  bumpGeneration();
+  const gen = state.generation;
+  updateCategoryActive();
+  $("videoGrid").replaceChildren();
+  state.cardByUrl = new Map();
+  setBrowseStatus({key: "loading"});
+  updatePagerUI();
+  try {
+    const data = await api("/api/search", {site, query});
+    if (seq !== state.searchSeq || site !== state.site || gen !== state.generation) return;
+    state.base = typeof data.base === "string" ? data.base : "";
+    applyPageResponse(data, site);
+  } catch (error) {
+    if (seq !== state.searchSeq || site !== state.site || gen !== state.generation || error.auth) return;
+    setBrowseStatus({raw: error.message});
+  }
+}
+
+async function loadPage(page) {
+  const base = state.base;
+  if (!base) return;
+  const site = state.site;
+  const seq = ++state.pageSeq;
+  bumpGeneration();
+  const gen = state.generation;
+  state.pageLoading = true;
+  $("videoGrid").replaceChildren();
+  state.cardByUrl = new Map();
+  setBrowseStatus({key: "loading"});
+  updatePagerUI();
+  updateSelectionUI();
+  try {
+    const data = await api("/api/page", {site, base, page});
+    if (seq !== state.pageSeq || site !== state.site || base !== state.base || gen !== state.generation) return;
+    state.base = typeof data.base === "string" && data.base ? data.base : base;
+    applyPageResponse(data, site);
+  } catch (error) {
+    if (seq !== state.pageSeq || site !== state.site || base !== state.base || gen !== state.generation || error.auth) return;
+    setBrowseStatus({raw: error.message});
+  } finally {
+    if (seq === state.pageSeq && gen === state.generation) {
+      state.pageLoading = false;
+      updatePagerUI();
+    }
+  }
+}
+
+async function handleDownloadSelected() {
+  if (state.selectionBusy || !state.selected.size) return;
+  const urls = Array.from(state.selected);
+  state.selectionBusy = true;
+  updateSelectionUI();
+  try {
+    const data = await api("/api/downloads/add", {urls, start: true});
+    if (data.message) setBrowseStatus({raw: data.message});
+    useSnapshot(data);
+  } catch (error) {
+    if (!error.auth) setBrowseStatus({raw: error.message});
+  } finally {
+    state.selectionBusy = false;
+    updateSelectionUI();
+  }
+}
+
+async function submitAddForm() {
+  const urls = $("urlInput").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!urls.length) {
+    setAddStatus({key: "urlsRequired"});
+    return;
+  }
+  const button = $("addButton");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const data = await api("/api/downloads/add", {urls, resolution: $("addResolution").value});
+    if (data.message) setAddStatus({raw: data.message});
+    $("urlInput").value = "";
+    useSnapshot(data);
+  } catch (error) {
+    if (!error.auth) setAddStatus({raw: error.message});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleClearFinished() {
+  const button = $("clearFinished");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    useSnapshot(await api("/api/downloads/clear", {}));
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error.message});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function runQueueRequest(button, path, body, onDone) {
+  if (button && button.disabled) return null;
+  if (button) button.disabled = true;
+  try {
+    const data = await api(path, body || {});
+    useSnapshot(data);
+    if (onDone) onDone(data);
+    return data;
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error.message});
+    return null;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function handleDownloadAll() {
+  return runQueueRequest($("downloadAll"), "/api/downloads/start_all", {}, data => {
+    setDownloadsStatus({raw: t("startedCount", {n: Number(data.started) || 0})});
+  });
+}
+
+function handlePauseAll() {
+  return runQueueRequest($("pauseAll"), "/api/downloads/pause_all", {}, data => {
+    setDownloadsStatus({raw: t("pausedCount", {n: Number(data.count) || 0})});
+  });
+}
+
+function snapshotCounts() {
+  const snapshot = state.snapshot || {};
+  return snapshot.counts && typeof snapshot.counts === "object" ? snapshot.counts : {};
+}
+
+function snapshotTotal() {
+  const snapshot = state.snapshot || {};
+  const items = Array.isArray(snapshot.items) ? snapshot.items : [];
+  const total = Number(snapshot.total);
+  return Number.isFinite(total) ? total : items.length;
+}
+
+function handleCancelAll() {
+  const counts = snapshotCounts();
+  const active = Number(counts.active) || 0;
+  const pending = Number(counts.pending) || 0;
+  if (!(active + pending > 0)) return;
+  if (!window.confirm(t("cancelAllConfirm"))) return;
+  return runQueueRequest($("cancelAll"), "/api/downloads/cancel_all", {});
+}
+
+function handleClearList() {
+  if (!(snapshotTotal() > 0)) return;
+  if (!window.confirm(t("clearQueueConfirm"))) return;
+  return runQueueRequest($("clearList"), "/api/downloads/clear_all", {});
+}
+
+async function handleSubtitleLocal() {
+  const button = $("subtitleLocal");
+  if (button.disabled) return;
+  if ((state.prefs || {}).subtitle === "none") {
+    setDownloadsStatus({raw: t("subtitleLocalNeedMode")});
+    return;
+  }
+  if (!hasBridge("pick_video_files")) return;
+  button.disabled = true;
+  try {
+    const paths = await window.pywebview.api.pick_video_files();
+    if (Array.isArray(paths) && paths.length) {
+      const data = await api("/api/downloads/local_subtitles", {paths});
+      useSnapshot(data);
+      setDownloadsStatus(data.message ? {raw: data.message} : null);
+    }
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error && error.message ? error.message : t("requestFailed")});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleImportUrls() {
+  const button = $("importUrls");
+  if (button.disabled) return;
+  if (!hasBridge("pick_file")) return;
+  button.disabled = true;
+  try {
+    const path = await window.pywebview.api.pick_file("urls");
+    if (typeof path === "string" && path) {
+      const data = await api("/api/downloads/import_file", {path});
+      useSnapshot(data);
+      setDownloadsStatus(data.message ? {raw: data.message} : null);
+    }
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error && error.message ? error.message : t("requestFailed")});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handlePasteUrls() {
+  const button = $("pasteUrls");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (_error) {
+      setDownloadsStatus({raw: t("pasteUnavailable")});
+      return;
+    }
+    if (typeof text !== "string" || !text.trim()) {
+      setDownloadsStatus({key: "urlsRequired"});
+      return;
+    }
+    const data = await api("/api/downloads/import_text", {text});
+    useSnapshot(data);
+    setDownloadsStatus(data.message ? {raw: data.message} : null);
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error.message});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleExportQueue() {
+  const button = $("exportQueue");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const data = await api("/api/downloads/export", {});
+    const filename = typeof data.filename === "string" && data.filename ? data.filename : "uav-downloads.csv";
+    const content = typeof data.content === "string" ? data.content : "";
+    if (hasBridge("save_text_file")) {
+      const saved = await window.pywebview.api.save_text_file(filename, content);
+      if (saved) setDownloadsStatus({key: "exportComplete"});
+      return;
+    }
+    const blob = new Blob(["\ufeff", content], {type: "text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setDownloadsStatus({key: "exportComplete"});
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error && error.message ? error.message : t("requestFailed")});
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function buildLanguageSelect() {
+  const select = $("prefLang");
+  const frag = document.createDocumentFragment();
+  for (const entry of state.languages) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const option = el("option", "", String(entry[1]));
+    option.value = String(entry[0]);
+    frag.append(option);
+  }
+  if (!frag.childNodes.length) {
+    const option = el("option", "", String(state.langCode || state.lang));
+    option.value = String(state.langCode || state.lang);
+    frag.append(option);
+  }
+  select.replaceChildren(frag);
+  if (Array.from(select.options).some(opt => opt.value === state.langCode)) select.value = state.langCode;
+}
+
+function renderProxyStatus() {
+  const node = $("proxyStatus");
+  if (!node) return;
+  const prefs = state.prefs || {};
+  const mode = typeof prefs.proxy_mode === "string" ? prefs.proxy_mode : "";
+  let text = "";
+  if (mode === "manual") text = t("proxyManual");
+  else if (mode === "system") {
+    const status = typeof prefs.system_proxy_status === "string" ? prefs.system_proxy_status : "";
+    const url = typeof prefs.system_proxy_url === "string" ? prefs.system_proxy_url : "";
+    if (status === "detected") text = t("proxySystemDetected", {url});
+    else if (status === "pac") text = t("proxySystemPac");
+    else if (status === "invalid") text = t("proxySystemInvalid");
+    else text = t("proxySystemDisabled");
+  } else if (mode === "direct") text = t("proxyDirect");
+  node.textContent = text;
+}
+
+function renderCfStatus() {
+  const node = $("cfStatus");
+  if (!node) return;
+  const hosts = Array.isArray(state.cfHosts) ? state.cfHosts : [];
+  if (!hosts.length) { node.textContent = t("cfNone"); return; }
+  node.textContent = t("cfHosts", {hosts: hosts.map(String).join(", ")});
+}
+
+function applyCfHosts(data) {
+  if (data && Array.isArray(data.hosts)) state.cfHosts = data.hosts.map(String);
+  renderCfStatus();
+}
+
+function syncPrefInputsField(key) {
+  const prefs = state.prefs || {};
+  if (key === "dest" && typeof prefs.dest === "string") {
+    $("prefDest").value = prefs.dest;
+    $("dlDest").value = prefs.dest;
+  }
+  else if (key === "resolution" && typeof prefs.resolution === "string") $("prefResolution").value = prefs.resolution;
+  else if (key === "max_workers" && prefs.max_workers !== undefined) $("prefWorkers").value = String(prefs.max_workers);
+  else if (key === "concurrency" && prefs.concurrency !== undefined) $("prefConcurrency").value = String(prefs.concurrency);
+  else if (key === "lang") {
+    const select = $("prefLang");
+    if (Array.from(select.options).some(opt => opt.value === state.langCode)) select.value = state.langCode;
+  }
+  else if (key === "theme" && typeof prefs.theme === "string") $("prefTheme").value = prefs.theme;
+  else if (key === "filename_mode" && typeof prefs.filename_mode === "string") $("prefFilenameMode").value = prefs.filename_mode;
+  else if (key === "filename_template" && typeof prefs.filename_template === "string") $("prefFilenameTemplate").value = prefs.filename_template;
+  else if (key === "speed_limit_mbps" && prefs.speed_limit_mbps !== undefined) {
+    $("prefSpeedLimit").value = String(prefs.speed_limit_mbps);
+    const select = $("speedSelect");
+    const target = Number(prefs.speed_limit_mbps);
+    let matched = null;
+    for (const opt of select.options) { if (Number(opt.value) === target) { matched = opt; break; } }
+    if (matched) select.value = matched.value;
+    else {
+      let custom = select.querySelector('option[data-custom="1"]');
+      if (!custom) {
+        custom = document.createElement("option");
+        custom.dataset.custom = "1";
+        select.append(custom);
+      }
+      custom.value = String(prefs.speed_limit_mbps);
+      custom.textContent = String(prefs.speed_limit_mbps) + " MB/s";
+      select.value = custom.value;
+    }
+  }
+  else if (key === "auto_retry_count" && prefs.auto_retry_count !== undefined) $("prefAutoRetry").value = String(prefs.auto_retry_count);
+  else if (key === "minimum_free_gb" && prefs.minimum_free_gb !== undefined) $("prefMinFree").value = String(prefs.minimum_free_gb);
+  else if (key === "notify_on_complete" && prefs.notify_on_complete !== undefined) $("prefNotify").checked = Boolean(prefs.notify_on_complete);
+  else if (key === "subtitle" && typeof prefs.subtitle === "string") $("prefSubtitle").value = prefs.subtitle;
+  else if (key === "recognition_quality" && typeof prefs.recognition_quality === "string") $("prefRecognitionQuality").value = prefs.recognition_quality;
+  else if (key === "proxy_url" && typeof prefs.proxy_url === "string") $("prefProxyUrl").value = prefs.proxy_url;
+  else if (key === "fast_engine") $("prefFastEngine").checked = Boolean(prefs.fast_engine);
+  else if (key === "fast_connections") $("prefFastConnections").value = String(prefs.fast_connections);
+}
+
+function syncPrefInputs() {
+  for (const key of PREF_FIELD_KEYS) syncPrefInputsField(key);
+  renderProxyStatus();
+  renderCfStatus();
+}
+
+async function savePref(key, value) {
+  try {
+    const body = {};
+    body[key] = value;
+    const data = await api("/api/prefs", body);
+    if (data.prefs && typeof data.prefs === "object") state.prefs = data.prefs;
+    if (typeof data.lang === "string" && data.lang) {
+      state.langCode = data.lang;
+      state.prefs.lang = data.lang;
+      const normalized = normalizeLang(data.lang);
+      if (normalized !== state.lang) { state.lang = normalized; applyI18n(); }
+    }
+    applyTheme();
+    syncPrefInputsField(key);
+    renderProxyStatus();
+    renderCfStatus();
+    useSnapshot(data);
+    renderDownloadsHeader();
+    setSettingsStatus({key: "saved"});
+    if (state.settingsTimer !== null) clearTimeout(state.settingsTimer);
+    state.settingsTimer = setTimeout(() => { state.settingsTimer = null; setSettingsStatus(null); }, 1800);
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+function saveWorkersPref() {
+  const value = Number($("prefWorkers").value);
+  if (!Number.isInteger(value) || value < 1 || value > 16) { setSettingsStatus({key: "invalidWorkers"}); return; }
+  savePref("max_workers", value);
+}
+
+function saveConcurrencyPref() {
+  const value = Number($("prefConcurrency").value);
+  if (!Number.isInteger(value) || value < 1 || value > 32) { setSettingsStatus({key: "invalidConcurrency"}); return; }
+  savePref("concurrency", value);
+}
+
+function saveFastConnectionsPref() {
+  const value = Number($("prefFastConnections").value);
+  if (!Number.isInteger(value) || value < 4 || value > 64) { setSettingsStatus({key: "invalidFastConnections"}); return; }
+  savePref("fast_connections", value);
+}
+
+function saveFilenameTemplatePref() {
+  const value = $("prefFilenameTemplate").value.trim();
+  if (!value) { setSettingsStatus({key: "filenameTemplateRequired"}); return; }
+  savePref("filename_template", value);
+}
+
+function saveSpeedLimitPref() {
+  const raw = $("prefSpeedLimit").value.trim();
+  const value = Number(raw);
+  if (!raw || !Number.isFinite(value) || value < 0 || value > 10000) { setSettingsStatus({key: "invalidSpeedLimit"}); return; }
+  savePref("speed_limit_mbps", value);
+}
+
+function saveAutoRetryPref() {
+  const raw = $("prefAutoRetry").value.trim();
+  const value = Number(raw);
+  if (!raw || !Number.isInteger(value) || value < 0 || value > 10) { setSettingsStatus({key: "invalidAutoRetry"}); return; }
+  savePref("auto_retry_count", value);
+}
+
+function saveMinFreePref() {
+  const raw = $("prefMinFree").value.trim();
+  const value = Number(raw);
+  if (!raw || !Number.isFinite(value) || value < 0 || value > 1024) { setSettingsStatus({key: "invalidMinFree"}); return; }
+  savePref("minimum_free_gb", value);
+}
+
+function saveProxyAction() { savePref("proxy_url", $("prefProxyUrl").value.trim()); }
+function useSystemProxyAction() { savePref("proxy_mode", "system"); }
+function clearProxyAction() { savePref("proxy_url", ""); }
+
+async function loadCfHosts() {
+  state.cfLoaded = true;
+  try {
+    applyCfHosts(await api("/api/cf", {}));
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+async function cfLoadAction() {
+  const host = $("cfHost").value.trim();
+  if (!host) { setSettingsStatus({key: "cfHostRequired"}); return; }
+  try {
+    const data = await api("/api/cf/get", {host});
+    applyCfHosts(data);
+    $("cfCookie").value = typeof data.cookie === "string" ? data.cookie : "";
+    $("cfUserAgent").value = typeof data.ua === "string" ? data.ua : "";
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+async function cfSaveAction() {
+  const host = $("cfHost").value.trim();
+  if (!host) { setSettingsStatus({key: "cfHostRequired"}); return; }
+  try {
+    const data = await api("/api/cf/save", {host, cookie: $("cfCookie").value.trim(), ua: $("cfUserAgent").value.trim()});
+    applyCfHosts(data);
+    setSettingsStatus({key: "saved"});
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+async function cfClearAction() {
+  const host = $("cfHost").value.trim();
+  if (!host) { setSettingsStatus({key: "cfHostRequired"}); return; }
+  try {
+    const data = await api("/api/cf/clear", {host});
+    applyCfHosts(data);
+    setSettingsStatus({key: "saved"});
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+async function chooseFolderAction() {
+  try {
+    const picked = await window.pywebview.api.choose_folder();
+    if (typeof picked === "string" && picked.trim()) {
+      $("prefDest").value = picked;
+      $("dlDest").value = picked;
+      await savePref("dest", picked);
+    }
+  } catch (error) {
+    setSettingsStatus({raw: error && error.message ? error.message : t("chooseFolderFailed")});
+  }
+}
+
+async function openFolderAction() {
+  try {
+    await window.pywebview.api.open_folder();
+  } catch (error) {
+    setSettingsStatus({raw: error && error.message ? error.message : t("openFolderFailed")});
+  }
+}
+
+function setupDesktopBridge() {
+  const bridge = window.pywebview && window.pywebview.api;
+  if (!bridge) return;
+  const bind = (button, method, handler) => {
+    if (!button || typeof bridge[method] !== "function") return;
+    button.hidden = false;
+    if (button.dataset.bound) return;
+    button.dataset.bound = "1";
+    button.addEventListener("click", handler);
+  };
+  bind($("chooseFolder"), "choose_folder", chooseFolderAction);
+  bind($("openFolder"), "open_folder", openFolderAction);
+  bind($("dlBrowseDest"), "choose_folder", chooseFolderAction);
+  bind($("dlOpenDest"), "open_folder", openFolderAction);
+  bind($("subtitleLocal"), "pick_video_files", handleSubtitleLocal);
+  bind($("importUrls"), "pick_file", handleImportUrls);
+  for (const ref of state.rows.values()) {
+    if (ref.item) patchDownloadRow(ref, ref.item);
+  }
+}
+
+function switchTab(name) {
+  if (name !== "browse" && name !== "downloads" && name !== "settings") name = "browse";
+  for (const btn of document.querySelectorAll(".tab-btn")) {
+    const on = btn.dataset.tab === name;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+    btn.tabIndex = on ? 0 : -1;
+  }
+  $("viewBrowse").hidden = name !== "browse";
+  $("viewDownloads").hidden = name !== "downloads";
+  $("viewSettings").hidden = name !== "settings";
+  if (name === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
+  if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
+}
+
+function bindEvents() {
+  for (const btn of document.querySelectorAll(".tab-btn")) btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  $("searchForm").addEventListener("submit", event => { event.preventDefault(); submitSearch(); });
+  $("prevPage").addEventListener("click", () => {
+    if (state.base && !state.pageLoading && state.page > 1) loadPage(state.page - 1);
+  });
+  $("nextPage").addEventListener("click", () => {
+    if (state.base && !state.pageLoading && state.hasNext) loadPage(state.page + 1);
+  });
+  $("downloadSelected").addEventListener("click", handleDownloadSelected);
+  $("clearSelection").addEventListener("click", clearSelectedVideos);
+  $("addForm").addEventListener("submit", event => { event.preventDefault(); submitAddForm(); });
+  $("clearFinished").addEventListener("click", handleClearFinished);
+  $("dlDest").addEventListener("change", () => {
+    const value = $("dlDest").value.trim();
+    if (!value) { syncPrefInputsField("dest"); return; }
+    savePref("dest", value);
+  });
+  $("speedSelect").addEventListener("change", () => savePref("speed_limit_mbps", Number($("speedSelect").value)));
+  $("downloadAll").addEventListener("click", handleDownloadAll);
+  $("pauseAll").addEventListener("click", handlePauseAll);
+  $("cancelAll").addEventListener("click", handleCancelAll);
+  $("clearList").addEventListener("click", handleClearList);
+  $("pasteUrls").addEventListener("click", handlePasteUrls);
+  $("exportQueue").addEventListener("click", handleExportQueue);
+  for (const chip of $("dlFilters").querySelectorAll(".filter-chip")) {
+    chip.addEventListener("click", () => {
+      const filter = typeof chip.dataset.filter === "string" ? chip.dataset.filter : "all";
+      state.dlFilter = DL_FILTERS.includes(filter) ? filter : "all";
+      applyDownloadFilter();
+    });
+  }
+  $("dlSearch").addEventListener("input", () => {
+    state.dlQuery = $("dlSearch").value;
+    applyDownloadFilter();
+  });
+  $("dlSearchClear").addEventListener("click", () => {
+    $("dlSearch").value = "";
+    state.dlQuery = "";
+    applyDownloadFilter();
+  });
+  $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
+  $("prefResolution").addEventListener("change", () => savePref("resolution", $("prefResolution").value));
+  $("saveWorkers").addEventListener("click", saveWorkersPref);
+  $("saveConcurrency").addEventListener("click", saveConcurrencyPref);
+  $("prefFastEngine").addEventListener("change", () => savePref("fast_engine", $("prefFastEngine").checked));
+  $("saveFastConnections").addEventListener("click", saveFastConnectionsPref);
+  $("prefLang").addEventListener("change", () => savePref("lang", $("prefLang").value));
+  $("prefTheme").addEventListener("change", () => savePref("theme", $("prefTheme").value));
+  $("prefFilenameMode").addEventListener("change", () => savePref("filename_mode", $("prefFilenameMode").value));
+  $("saveFilenameTemplate").addEventListener("click", saveFilenameTemplatePref);
+  $("saveSpeedLimit").addEventListener("click", saveSpeedLimitPref);
+  $("saveAutoRetry").addEventListener("click", saveAutoRetryPref);
+  $("saveMinFree").addEventListener("click", saveMinFreePref);
+  $("prefNotify").addEventListener("change", () => savePref("notify_on_complete", $("prefNotify").checked));
+  $("prefSubtitle").addEventListener("change", () => savePref("subtitle", $("prefSubtitle").value));
+  $("prefRecognitionQuality").addEventListener("change", () => savePref("recognition_quality", $("prefRecognitionQuality").value));
+  $("saveProxy").addEventListener("click", saveProxyAction);
+  $("useSystemProxy").addEventListener("click", useSystemProxyAction);
+  $("clearProxy").addEventListener("click", clearProxyAction);
+  $("cfLoad").addEventListener("click", cfLoadAction);
+  $("cfSave").addEventListener("click", cfSaveAction);
+  $("cfClear").addEventListener("click", cfClearAction);
+  window.addEventListener("pywebviewready", setupDesktopBridge);
+}
+
+async function boot() {
+  initTheme();
+  bindEvents();
+  const launch = parseLaunchHash();
+  eraseHash();
+  if (!launch.token) { setAuthBanner({key: "noToken"}); return; }
+  state.token = launch.token;
+  state.initialUrl = launch.url;
+  try {
+    const data = await api("/api/bootstrap", {});
+    state.lang = normalizeLang(data.lang);
+    state.langCode = typeof data.lang === "string" && data.lang ? data.lang : state.lang;
+    state.sites = Array.isArray(data.sites) ? data.sites : [];
+    state.languages = Array.isArray(data.languages) ? data.languages : [];
+    state.prefs = data.prefs && typeof data.prefs === "object" ? data.prefs : {};
+    if (!state.prefs.lang) state.prefs.lang = state.langCode;
+    $("app").hidden = false;
+    setAuthBanner(null);
+    buildLanguageSelect();
+    applyI18n();
+    applyTheme();
+    buildSiteButtons();
+    syncPrefInputs();
+    setupDesktopBridge();
+    applyDownloads(data.downloads);
+    if (state.initialUrl) {
+      $("urlInput").value = state.initialUrl;
+      switchTab("downloads");
+    } else {
+      switchTab("browse");
+    }
+    resetPoll();
+    if (!state.initialUrl && state.sites.length) {
+      const first = state.sites.find(site => site && typeof site.key === "string");
+      if (first) selectSite(first.key);
+    }
+  } catch (error) {
+    if (!error.auth) setAuthBanner({raw: error.message});
+  }
+}
+
+boot();
+'''

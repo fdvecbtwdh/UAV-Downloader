@@ -47,6 +47,10 @@ DEFAULT_MAX_WORKERS_PER_VIDEO = (
     min(os.cpu_count() * 2, 16) if os.cpu_count() else 8)
 MIN_WORKERS_PER_VIDEO = 1
 MAX_WORKERS_PER_VIDEO = 16
+DEFAULT_FAST_ENGINE = True
+DEFAULT_FAST_CONNECTIONS = 24
+MIN_FAST_CONNECTIONS = 4
+MAX_FAST_CONNECTIONS = 64
 DEFAULT_SLOW_REQUEUE_KBPS = 0
 MIN_SLOW_REQUEUE_KBPS = 0
 MAX_SLOW_REQUEUE_KBPS = 100000
@@ -502,6 +506,59 @@ def set_max_workers_per_video(value):
         with _prefs_lock:
             prefs = _load_prefs()
             prefs['max_workers_per_video'] = normalized
+            _save_prefs(prefs)
+    except Exception:
+        pass
+    return normalized
+
+
+def get_fast_engine():
+    """Return whether the multi-connection fast download engine is enabled."""
+    try:
+        value = _load_prefs().get('fast_engine')
+    except Exception:
+        return DEFAULT_FAST_ENGINE
+    return value if type(value) is bool else DEFAULT_FAST_ENGINE
+
+
+def set_fast_engine(enabled):
+    """Persist the fast download engine toggle for every client."""
+    value = bool(enabled)
+    try:
+        with _prefs_lock:
+            prefs = _load_prefs()
+            prefs['fast_engine'] = value
+            _save_prefs(prefs)
+    except Exception:
+        pass
+    return value
+
+
+def normalize_fast_connections(value):
+    """Return a safe fast-engine connection count (4–64)."""
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        parsed = DEFAULT_FAST_CONNECTIONS
+    return max(MIN_FAST_CONNECTIONS, min(parsed, MAX_FAST_CONNECTIONS))
+
+
+def get_fast_connections():
+    """Return the persisted number of fast-engine connections."""
+    try:
+        value = _load_prefs().get('fast_connections')
+    except Exception:
+        return DEFAULT_FAST_CONNECTIONS
+    return normalize_fast_connections(value)
+
+
+def set_fast_connections(value):
+    """Persist a clamped fast-engine connection count for every client."""
+    normalized = normalize_fast_connections(value)
+    try:
+        with _prefs_lock:
+            prefs = _load_prefs()
+            prefs['fast_connections'] = normalized
             _save_prefs(prefs)
     except Exception:
         pass

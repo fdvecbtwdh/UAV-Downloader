@@ -18,16 +18,24 @@ hiddenimports = [
     'uav_downloader.subtitles.engine', 'uav_downloader.subtitles.domain',
     'uav_downloader.subtitles.llm', 'uav_downloader.subtitles.settings',
     'uav_downloader.ui.translation_settings',
+    # HTML desktop frontend (default GUI) and its pywebview/WebView2 host.
+    'uav_downloader.web.desktop', 'uav_downloader.web.desktop_server',
+    'uav_downloader.web.desktop_service', 'uav_downloader.web.desktop_ui',
+    'webview', 'webview.platforms.winforms',
+    'webview.platforms.edgechromium', 'webview.platforms.win32',
+    'clr', 'clr_loader', 'pythonnet', 'bottle', 'proxy_tools',
     'ctranslate2', 'ctranslate2._ext',
     'numpy._core._exceptions',
     'sentencepiece', 'sentencepiece._sentencepiece', 'opencc',
     'socks', 'urllib3.contrib.socks',
 ]
 
-# Collect package data (cloudscraper browser profiles, certifi certs, customtkinter themes)
+# Collect package data (cloudscraper browser profiles, certifi certs,
+# customtkinter themes, pywebview WebView2 loader/js + pythonnet runtime DLLs)
 for pkg in [
         'cloudscraper', 'certifi', 'customtkinter', 'curl_cffi',
-        'imageio_ffmpeg', 'ctranslate2', 'sentencepiece', 'opencc']:
+        'imageio_ffmpeg', 'ctranslate2', 'sentencepiece', 'opencc',
+        'webview', 'clr_loader', 'pythonnet']:
     tmp = collect_all(pkg)
     datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]
 

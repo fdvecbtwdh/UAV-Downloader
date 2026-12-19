@@ -2343,3 +2343,61 @@ def test_probe_site_latency_failure_classification(monkeypatch):
         'ok': False, 'latency_ms': None, 'status': None,
         'error': 'unreachable',
     }
+
+
+# ── /api/open_url (card preview in the system browser) ─────────────────────
+def test_open_url_route_uses_preview_helper(service_factory, server_factory,
+                                            monkeypatch):
+    opened = []
+
+    def fake_preview(url, *, opener=None):
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(desktop_service, 'open_video_preview', fake_preview)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+    url = 'https://jable.tv/videos/abc-123/'
+    status, _headers, body = http_request(base, '/api/open_url', {'url': url})
+    assert status == 200
+    assert json_payload(body) == {'opened': True}
+    assert opened == [url]
+    assert http_request(base, '/api/open_url', {'url': url}, auth=False)[0] == 401
+    assert http_request(base, '/api/open_url', {}, auth=True)[0] == 400
+    assert http_request(base, '/api/open_url',
+                        {'url': url, 'extra': 1})[0] == 400
+    assert http_request(base, '/api/open_url', {'url': 123})[0] == 400
+    assert http_request(base, '/api/open_url', auth=True)[0] != 200
+
+    def broken(url, *, opener=None):
+        raise RuntimeError('browser missing')
+
+    monkeypatch.setattr(desktop_service, 'open_video_preview', broken)
+    assert http_request(base, '/api/open_url', {'url': url})[0] == 400
+
+
+def test_open_url_route_rejects_unsupported_urls_without_launching_browser(
+        service_factory, server_factory, monkeypatch):
+    from uav_downloader.ui import preview as preview_module
+    browser_calls = []
+
+    def fake_open(url, new=0):
+        browser_calls.append((url, new))
+        return True
+
+    monkeypatch.setattr(preview_module.webbrowser, 'open', fake_open)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+    good = 'https://jable.tv/videos/abc-123/'
+    status, _headers, body = http_request(base, '/api/open_url', {'url': good})
+    assert status == 200 and json_payload(body) == {'opened': True}
+    assert browser_calls == [(good, 2)]
+
+    bad_urls = (
+        'http://jable.tv/videos/x/', 'https://evil.example/videos/x/',
+        'javascript:alert(1)', 'file:///C:/x', '',
+        'https://user:pass@jable.tv/videos/x/', 'https://jable.tv:8443/videos/x/',
+        'x' * 2049,
+    )
+    for bad in bad_urls:
+        status_bad, _, _ = http_request(base, '/api/open_url', {'url': bad})
+        assert status_bad == 400, bad
+    assert browser_calls == [(good, 2)]

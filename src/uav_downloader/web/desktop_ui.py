@@ -317,8 +317,8 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 @keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .duration{position:absolute;right:7px;bottom:7px;background:var(--overlay-bg);color:var(--overlay-ink);font-size:.72rem;font-weight:700;padding:2px 6px;border-radius:5px;font-variant-numeric:tabular-nums}
 .video-title{margin:0;padding:11px 12px 6px;font-size:.94rem;line-height:1.35;font-weight:650;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;min-height:2.7em}
-.card-actions{display:flex;gap:7px;padding:8px 12px 12px;margin-top:auto}
-.card-actions button{flex:1;padding:7px 10px;font-size:.83rem}
+.card-actions{display:flex;gap:6px;padding:8px 12px 12px;margin-top:auto;flex-wrap:wrap}
+.card-actions button{flex:1 1 auto;padding:7px 8px;font-size:.8rem;white-space:nowrap}
 .card-select[aria-pressed="true"]{background:var(--selected-bg);border-color:var(--accent);color:var(--selected-ink)}
 .pager{display:flex;align-items:center;justify-content:center;gap:14px}
 .page-label{color:var(--muted);font-size:.9rem;font-variant-numeric:tabular-nums}
@@ -396,7 +396,7 @@ const I18N = {
     "downloadSelected": "Download selected", "clearSelection": "Clear selection", "prev": "Previous", "next": "Next",
     "pageN": "Page {n}", "loading": "Loading…", "noCategories": "No categories", "noResults": "No results",
     "blocked": "Access blocked — try another mirror or later.", "noPreview": "No preview", "select": "Select", "selected": "Selected",
-    "download": "Download", "urlsLabel": "Video URLs (one per line)", "urlsPlaceholder": "Paste one URL per line", "urlsRequired": "Enter at least one URL",
+    "previewOpen": "Preview ↗", "download": "Download", "urlsLabel": "Video URLs (one per line)", "urlsPlaceholder": "Paste one URL per line", "urlsRequired": "Enter at least one URL",
     "addDownloads": "Add downloads", "resolutionLabel": "Resolution", "resHighest": "Highest", "resLowest": "Lowest",
     "downloadingTo": "Downloading to: {dest}", "countsLine": "{total} total · {active} active · {pending} pending", "clearFinished": "Clear finished", "downloadsEmpty": "No downloads yet.",
     "downloadListLabel": "Download list", "downloadProgress": "Download progress", "destLabel": "Download folder", "save": "Save",
@@ -442,7 +442,7 @@ const I18N = {
     "downloadSelected": "下载所选", "clearSelection": "清除所选", "prev": "上一页", "next": "下一页",
     "pageN": "第 {n} 页", "loading": "加载中…", "noCategories": "没有分类", "noResults": "没有结果",
     "blocked": "访问被拦截，请稍后或更换镜像重试。", "noPreview": "无预览", "select": "选择", "selected": "已选择",
-    "download": "下载", "urlsLabel": "视频网址（每行一个）", "urlsPlaceholder": "粘贴视频网址，每行一个", "urlsRequired": "请至少输入一个网址",
+    "previewOpen": "预览 ↗", "download": "下载", "urlsLabel": "视频网址（每行一个）", "urlsPlaceholder": "粘贴视频网址，每行一个", "urlsRequired": "请至少输入一个网址",
     "addDownloads": "添加下载", "resolutionLabel": "分辨率", "resHighest": "最高", "resLowest": "最低",
     "downloadingTo": "下载目录：{dest}", "countsLine": "共 {total} 项 · 进行中 {active} · 等待 {pending}", "clearFinished": "清除已完成", "downloadsEmpty": "暂无下载任务。",
     "downloadListLabel": "下载列表", "downloadProgress": "下载进度", "destLabel": "下载目录", "save": "保存",
@@ -1098,6 +1098,7 @@ function updateDynamicI18n() {
   renderCfStatus();
   for (const card of state.cardByUrl.values()) {
     card.selectBtn.textContent = t(state.selected.has(card.video.url) ? "selected" : "select");
+    card.previewBtn.textContent = t("previewOpen");
     card.downloadBtn.textContent = t("download");
   }
   for (const ref of state.rows.values()) {
@@ -1274,19 +1275,32 @@ function buildVideoCard(video, site, gen) {
   if (video.duration) thumb.box.append(el("span", "duration", String(video.duration)));
   const title = el("h3", "video-title", String(video.title || video.url));
   const actions = el("div", "card-actions");
+  const previewBtn = el("button", "card-preview", t("previewOpen"));
+  previewBtn.type = "button";
   const selectBtn = el("button", "card-select", t("select"));
   selectBtn.type = "button";
   selectBtn.setAttribute("aria-pressed", "false");
   selectBtn.dataset.selected = "0";
   const downloadBtn = el("button", "card-download primary", t("download"));
   downloadBtn.type = "button";
-  actions.append(selectBtn, downloadBtn);
+  actions.append(previewBtn, selectBtn, downloadBtn);
   root.append(thumb.box, title, actions);
-  const card = {root, video, selectBtn, downloadBtn};
+  const card = {root, video, previewBtn, selectBtn, downloadBtn};
   const toggle = () => toggleSelect(card.video);
   thumb.box.addEventListener("click", toggle);
   title.addEventListener("click", toggle);
   selectBtn.addEventListener("click", toggle);
+  previewBtn.addEventListener("click", async () => {
+    if (previewBtn.disabled) return;
+    previewBtn.disabled = true;
+    try {
+      await api("/api/open_url", {url: video.url});
+    } catch (error) {
+      if (!error.auth) setBrowseStatus({raw: error.message});
+    } finally {
+      previewBtn.disabled = false;
+    }
+  });
   downloadBtn.addEventListener("click", async () => {
     if (downloadBtn.disabled) return;
     downloadBtn.disabled = true;

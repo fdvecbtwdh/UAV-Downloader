@@ -58,6 +58,7 @@ from uav_downloader.sites.base import MirrorsBlockedError
 from uav_downloader.sites.hanime1 import Hanime1Browser
 from uav_downloader.sites.huangguo import HuangguoBrowser
 from uav_downloader.sites.supjav import SupJavBrowser
+from uav_downloader.ui.preview import open_video_preview
 
 
 _LANGUAGE_CODES = {code for code, _name in LANGUAGES}
@@ -386,6 +387,18 @@ class DesktopService:
             'prefs': self.prefs(),
             'downloads': self.downloads(),
         }
+
+    def open_url(self, url) -> dict:
+        """Open a supported site's video page in the system browser (preview)."""
+        if not isinstance(url, str) or not 1 <= len(url) <= 2048:
+            raise ValueError('Unsupported preview URL')
+        try:
+            opened = open_video_preview(url)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError('Could not open the preview') from exc
+        return {'opened': bool(opened)}
 
     def speedtest(self) -> dict:
         """Probe all featured sites in parallel and report latency per site."""

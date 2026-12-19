@@ -113,7 +113,7 @@ def test_js_uses_contract_endpoints():
         '/api/downloads/export', '/api/downloads/import_text',
         '/api/downloads/import_file', '/api/downloads/local_subtitles',
         '/api/cf', '/api/cf/get', '/api/cf/save', '/api/cf/clear',
-        '/api/speedtest',
+        '/api/speedtest', '/api/open_url',
     ):
         assert f'"{path}"' in JS, path
 
@@ -198,3 +198,24 @@ def test_js_syntax_with_node(tmp_path):
         capture_output=True, text=True, encoding='utf-8', timeout=10,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_card_preview_button_opens_supported_site_page():
+    assert build_endpoint_used('/api/open_url')
+    assert 'card-preview' in JS
+    assert 'previewBtn' in JS
+    assert 't("previewOpen")' in JS
+    tables = _i18n_tables()
+    assert tables['en']['previewOpen'] == 'Preview ↗'
+    assert tables['zh']['previewOpen'] == '预览 ↗'
+    start = JS.find('previewBtn.addEventListener("click"')
+    assert start > 0
+    snippet = JS[start:start + 460]
+    assert '/api/open_url' in snippet and 'video.url' in snippet
+    # The preview button is created per card and refreshed with the language.
+    assert 'actions.append(previewBtn, selectBtn, downloadBtn)' in JS
+    assert 'card.previewBtn.textContent = t("previewOpen")' in JS
+
+
+def build_endpoint_used(path):
+    return ('"' + path + '"') in JS

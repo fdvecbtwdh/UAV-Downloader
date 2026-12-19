@@ -556,13 +556,17 @@ def test_cover_file_rejects_symlink(tmp_path):
     target = tmp_path / 'outside.jpg'
     target.write_bytes(jpeg_bytes())
     link = root / 'linked.jpg'
+    video_link = root / 'linked.mp4'
     try:
         os.symlink(str(target), str(link))
+        os.symlink(str(target), str(video_link))
     except (OSError, NotImplementedError):
         pytest.skip('symlinks are not available on this platform')
     assert library.cover_file(str(root), 'linked.mp4') is None
+    opened = []
     with pytest.raises(ValueError):
-        library.open_video(str(root), 'linked.mp4', opener=lambda path: None)
+        library.open_video(str(root), 'linked.mp4', opener=opened.append)
+    assert opened == []
 
 
 # ── open_video ──────────────────────────────────────────────────────
@@ -597,6 +601,13 @@ def test_open_video_validation_and_openers(tmp_path, monkeypatch):
         library.open_video(str(root), 'clip.mp4', opener=failing_opener)
 
     recorded = []
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            library.os.path, 'islink', lambda path: path == expected_path)
+        with pytest.raises(ValueError):
+            library.open_video(str(root), 'clip.mp4', opener=opened.append)
+    assert len(opened) == 1
+
     monkeypatch.setattr(
         library.os, 'startfile', lambda path: recorded.append(path),
         raising=False)

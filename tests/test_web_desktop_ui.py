@@ -36,7 +36,7 @@ def test_html_shell_and_asset_links():
         'id="dlFilters"', 'id="dlSearch"', 'id="dlSearchClear"',
         'id="dlNoMatches"', 'id="dlFooter"', 'id="cntAll"',
         'id="cntActive"', 'id="cntQueued"', 'id="cntFailed"',
-        'id="cntDone"', 'id="cntPaused"',
+        'id="cntDone"', 'id="cntPaused"', 'id="speedTest"', 'id="speedLatency"',
     ):
         assert marker in HTML, marker
 
@@ -113,8 +113,40 @@ def test_js_uses_contract_endpoints():
         '/api/downloads/export', '/api/downloads/import_text',
         '/api/downloads/import_file', '/api/downloads/local_subtitles',
         '/api/cf', '/api/cf/get', '/api/cf/save', '/api/cf/clear',
+        '/api/speedtest',
     ):
         assert f'"{path}"' in JS, path
+
+
+def test_speedtest_feature_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('speedTest', 'Speed test', '测速'),
+        ('speedTesting', 'Testing latency…', '测速中…'),
+        ('speedTestFailed', 'Speed test failed', '测速失败'),
+        ('speedTestUnreachable', 'unreachable', '不可达'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+    assert 'state.speedtestBusy' in JS
+    assert 'state.speedtestStatus' in JS
+    assert 'async function runSpeedTest()' in JS
+    assert 'function renderSpeedTest()' in JS
+    assert 'api("/api/speedtest", {})' in JS
+    assert 'state.speedtestStatus = {key: "speedTesting"}' in JS
+    assert 'state.speedtestStatus = {key: "speedTestFailed"}' in JS
+    assert 'if (!error.auth) state.speedtestStatus = {key: "speedTestFailed"}' in JS
+    assert '$("speedTest").addEventListener("click"' in JS
+    assert 'renderSpeedTest();' in JS
+    render_src = JS.split('function renderSpeedTest()', 1)[1].split('\n}', 1)[0]
+    assert 'textContent' in render_src
+    assert 'innerHTML' not in render_src
+    boot_match = re.search(r'async function boot\(\) \{.*?\n\}', JS, re.S)
+    assert boot_match, 'boot() not found'
+    boot_src = boot_match.group(0)
+    assert boot_src.count('runSpeedTest();') == 1
+    assert 'await runSpeedTest()' not in boot_src
+    assert boot_src.index('/api/bootstrap') < boot_src.index('runSpeedTest();')
 
 
 def test_legacy_download_features_wired():

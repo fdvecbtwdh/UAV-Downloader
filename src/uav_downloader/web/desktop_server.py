@@ -51,6 +51,7 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
 
     routes = {
         '/api/bootstrap': (set(), set(), 0, lambda data: service.bootstrap()),
+        '/api/speedtest': (set(), set(), 0, lambda data: service.speedtest()),
         '/api/categories': ({'site'}, {'site'}, 0,
                             lambda data: service.categories(data['site'])),
         '/api/page': ({'site', 'base', 'page'}, {'site', 'base', 'page'}, 0,

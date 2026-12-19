@@ -14,8 +14,11 @@ import json
 import math
 import os
 import re
+import socket
 import tempfile
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, unquote, urlsplit
 
 from uav_downloader import sites as M3U8Sites
@@ -81,6 +84,14 @@ _PREF_KEYS = frozenset({
 _VALID_THEMES = frozenset({'system', 'light', 'dark'})
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
 _DEFAULT_CSV_PATH = CSV_PATH
+SPEEDTEST_TIMEOUT = 6.0
+_SPEEDTEST_TARGETS = (
+    ('JableTV', 'https://jable.tv/'),
+    ('MissAV', 'https://missav.ai/'),
+    ('SupJav', 'https://supjav.com/'),
+    ('Hanime1', 'https://hanime1.me/'),
+    ('Huangguo', 'https://huangguoai.com/'),
+)
 
 
 def _manager_count(manager, name: str) -> int:
@@ -119,6 +130,106 @@ def _error_text(item) -> str:
     if len(text) > 200:
         text = text[:197] + '...'
     return text
+
+
+def _speedtest_session():
+    """Create a browser-impersonated session when curl_cffi is available.
+
+    Returns ``(session, uses_curl_cffi)``.  Kept module-level so tests can
+    replace the transport without touching the network.
+    """
+    try:
+        from curl_cffi import requests as cffi_requests
+    except Exception:
+        cffi_requests = None
+    if cffi_requests is not None:
+        try:
+            return cffi_requests.Session(impersonate='chrome'), True
+        except Exception:
+            pass
+    import requests
+    session = requests.Session()
+    try:
+        session.trust_env = False
+    except Exception:
+        pass
+    return session, False
+
+
+def _is_speedtest_timeout(exc) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    try:
+        import requests as _requests
+        if isinstance(exc, _requests.exceptions.Timeout):
+            return True
+    except Exception:
+        pass
+    try:
+        from curl_cffi.requests import exceptions as _cffi_exceptions
+        if isinstance(exc, _cffi_exceptions.Timeout):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _probe_site_latency(url, timeout=SPEEDTEST_TIMEOUT) -> dict:
+    """Measure how long the site's home page takes to answer headers."""
+    session = None
+    response = None
+    try:
+        session, uses_cffi = _speedtest_session()
+        headers = dict(getattr(config, 'headers', {}) or {})
+        if uses_cffi:
+            headers = {
+                key: value for key, value in headers.items()
+                if str(key).lower() != 'user-agent'
+            }
+        started = time.perf_counter()
+        try:
+            response = session.get(
+                url, headers=headers, timeout=timeout, stream=True,
+                **config.proxy_request_kwargs())
+            latency_ms = int(round((time.perf_counter() - started) * 1000))
+        except Exception as exc:
+            if _is_speedtest_timeout(exc):
+                return {
+                    'ok': False, 'latency_ms': None, 'status': None,
+                    'error': 'timeout',
+                }
+            return {
+                'ok': False, 'latency_ms': None, 'status': None,
+                'error': 'unreachable',
+            }
+        try:
+            raw_status = getattr(response, 'status_code', 0)
+            if isinstance(raw_status, bool):
+                status = None
+            else:
+                status = int(raw_status) or None
+        except Exception:
+            status = None
+        return {
+            'ok': True, 'latency_ms': latency_ms, 'status': status,
+            'error': '',
+        }
+    except Exception:
+        return {
+            'ok': False, 'latency_ms': None, 'status': None,
+            'error': 'unreachable',
+        }
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+        if session is not None:
+            try:
+                session.close()
+            except Exception:
+                pass
 
 
 class DesktopService:
@@ -274,6 +385,62 @@ class DesktopService:
             'sites': [{'key': key, 'name': key} for key in _FEATURED_SITE_KEYS],
             'prefs': self.prefs(),
             'downloads': self.downloads(),
+        }
+
+    def speedtest(self) -> dict:
+        """Probe all featured sites in parallel and report latency per site."""
+
+        def _safe_probe(url):
+            try:
+                result = _probe_site_latency(url)
+            except Exception:
+                return None
+            return result if isinstance(result, dict) else None
+
+        raw_results = []
+        with ThreadPoolExecutor(
+                max_workers=max(1, len(_SPEEDTEST_TARGETS))) as pool:
+            futures = [
+                pool.submit(_safe_probe, url)
+                for _site, url in _SPEEDTEST_TARGETS
+            ]
+            for future in futures:
+                try:
+                    raw_results.append(future.result())
+                except Exception:
+                    raw_results.append(None)
+
+        results = []
+        for (site, _url), raw in zip(_SPEEDTEST_TARGETS, raw_results):
+            if not isinstance(raw, dict):
+                results.append({
+                    'site': site, 'ok': False, 'latency_ms': None,
+                    'status': None, 'error': 'unreachable',
+                })
+                continue
+            raw_ok = raw.get('ok')
+            ok = raw_ok if isinstance(raw_ok, bool) else bool(raw_ok)
+            latency = raw.get('latency_ms')
+            if (isinstance(latency, bool) or
+                    not isinstance(latency, (int, float))):
+                latency = None
+            else:
+                latency = int(latency)
+            status = raw.get('status')
+            if isinstance(status, bool) or not isinstance(status, int):
+                status = None
+            error = raw.get('error')
+            error = error if isinstance(error, str) else ''
+            results.append({
+                'site': site,
+                'ok': ok,
+                'latency_ms': latency,
+                'status': status,
+                'error': error,
+            })
+        return {
+            'checked_at': float(time.time()),
+            'results': results,
         }
 
     # ── Browse helpers ───────────────────────────────────────────────

@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import threading
+import time
 from http.client import HTTPConnection
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -2107,3 +2108,238 @@ def test_downloads_local_subtitles_route(service_factory, server_factory,
         status_bad, _, _ = http_request(
             base, '/api/downloads/local_subtitles', payload)
         assert status_bad == 400, payload
+
+
+SPEEDTEST_ORDER = ['JableTV', 'MissAV', 'SupJav', 'Hanime1', 'Huangguo']
+SPEEDTEST_TARGET_URLS = {
+    'https://jable.tv/': 'JableTV',
+    'https://missav.ai/': 'MissAV',
+    'https://supjav.com/': 'SupJav',
+    'https://hanime1.me/': 'Hanime1',
+    'https://huangguoai.com/': 'Huangguo',
+}
+
+
+def test_speedtest_route_contract_and_order(
+        service_factory, server_factory, monkeypatch):
+    fake_by_site = {
+        'JableTV': {'ok': True, 'latency_ms': 123, 'status': 200, 'error': ''},
+        'MissAV': {'ok': True, 'latency_ms': 456, 'status': 403, 'error': ''},
+        'SupJav': {'ok': False, 'latency_ms': None, 'status': None,
+                   'error': 'timeout'},
+        'Hanime1': {'ok': True, 'latency_ms': 0, 'status': 502, 'error': ''},
+        'Huangguo': {'ok': False, 'latency_ms': None, 'status': None,
+                     'error': 'unreachable'},
+    }
+    probed = []
+
+    def fake_probe(url, timeout=desktop_service.SPEEDTEST_TIMEOUT):
+        probed.append(url)
+        site = SPEEDTEST_TARGET_URLS[url]
+        return dict(fake_by_site[site])
+
+    monkeypatch.setattr(
+        desktop_service, '_probe_site_latency', fake_probe)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+
+    status, _headers, body = http_request(base, '/api/speedtest', {})
+    assert status == 200
+    data = json_payload(body)
+    assert set(data) == {'results', 'checked_at'}
+    assert isinstance(data['checked_at'], float) and data['checked_at'] > 0
+    assert len(data['results']) == 5
+    assert [row['site'] for row in data['results']] == SPEEDTEST_ORDER
+    assert sorted(probed) == sorted(SPEEDTEST_TARGET_URLS)
+    for row in data['results']:
+        assert set(row) == {'site', 'ok', 'latency_ms', 'status', 'error'}
+        assert isinstance(row['site'], str)
+        assert isinstance(row['ok'], bool)
+        assert row['latency_ms'] is None or (
+            isinstance(row['latency_ms'], int) and
+            not isinstance(row['latency_ms'], bool))
+        assert row['status'] is None or (
+            isinstance(row['status'], int) and
+            not isinstance(row['status'], bool))
+        assert isinstance(row['error'], str)
+        expected = fake_by_site[row['site']]
+        assert row['ok'] is expected['ok']
+        assert row['latency_ms'] == expected['latency_ms']
+        assert row['status'] == expected['status']
+        assert row['error'] == expected['error']
+
+
+def test_speedtest_route_validation(service_factory, server_factory,
+                                    monkeypatch):
+    monkeypatch.setattr(
+        desktop_service, '_probe_site_latency',
+        lambda url, timeout=desktop_service.SPEEDTEST_TIMEOUT: {
+            'ok': True, 'latency_ms': 1, 'status': 200, 'error': ''})
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+
+    assert http_request(base, '/api/speedtest', {}, auth=False)[0] == 401
+    assert http_request(base, '/api/speedtest', {'extra': 1})[0] == 400
+    status_get, _headers, _body = http_request(
+        base, '/api/speedtest', auth=True)
+    assert status_get != 200
+    assert status_get in {401, 404}
+
+
+def test_speedtest_runs_probes_in_parallel(service_factory, monkeypatch):
+    probed = []
+    probed_lock = threading.Lock()
+
+    def slow_probe(url, timeout=desktop_service.SPEEDTEST_TIMEOUT):
+        time.sleep(0.25)
+        with probed_lock:
+            probed.append(url)
+        return {'ok': True, 'latency_ms': 250, 'status': 200, 'error': ''}
+
+    monkeypatch.setattr(
+        desktop_service, '_probe_site_latency', slow_probe)
+    svc, _mgr = service_factory()
+    started = time.perf_counter()
+    data = svc.speedtest()
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, elapsed
+    assert sorted(probed) == sorted(SPEEDTEST_TARGET_URLS)
+    assert [row['site'] for row in data['results']] == SPEEDTEST_ORDER
+    assert all(row['ok'] is True for row in data['results'])
+
+
+def test_speedtest_isolates_unexpected_probe_exception(
+        service_factory, monkeypatch):
+    def flaky_probe(url, timeout=desktop_service.SPEEDTEST_TIMEOUT):
+        if url == 'https://missav.ai/':
+            raise RuntimeError('boom')
+        return {'ok': True, 'latency_ms': 42, 'status': 200, 'error': ''}
+
+    monkeypatch.setattr(
+        desktop_service, '_probe_site_latency', flaky_probe)
+    svc, _mgr = service_factory()
+    data = svc.speedtest()
+    by_site = {row['site']: row for row in data['results']}
+    assert by_site['MissAV'] == {
+        'site': 'MissAV', 'ok': False, 'latency_ms': None,
+        'status': None, 'error': 'unreachable',
+    }
+    for site in ('JableTV', 'SupJav', 'Hanime1', 'Huangguo'):
+        assert by_site[site]['ok'] is True
+        assert by_site[site]['latency_ms'] == 42
+        assert by_site[site]['error'] == ''
+
+
+def test_probe_site_latency_success_headers_proxy_and_close(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code=200):
+            self.status_code = status_code
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    class FakeSession:
+        def __init__(self, response):
+            self.response = response
+            self.closed = False
+
+        def get(self, url, **kwargs):
+            calls.append((url, kwargs))
+            return self.response
+
+        def close(self):
+            self.closed = True
+
+    proxy_kwargs = {'proxies': {'http': 'http://127.0.0.1:7890',
+                                'https': 'http://127.0.0.1:7890'}}
+    monkeypatch.setattr(
+        config, 'proxy_request_kwargs', lambda: dict(proxy_kwargs))
+
+    response = FakeResponse(403)
+    session = FakeSession(response)
+    monkeypatch.setattr(
+        desktop_service, '_speedtest_session', lambda: (session, False))
+    result = desktop_service._probe_site_latency('https://jable.tv/')
+    assert result['ok'] is True
+    assert isinstance(result['latency_ms'], int) and result['latency_ms'] >= 0
+    assert result['status'] == 403
+    assert result['error'] == ''
+    assert calls[0][0] == 'https://jable.tv/'
+    kwargs = calls[0][1]
+    assert kwargs['timeout'] == desktop_service.SPEEDTEST_TIMEOUT
+    assert kwargs['stream'] is True
+    assert kwargs['proxies'] == proxy_kwargs['proxies']
+    assert kwargs['headers'] == dict(config.headers)
+    assert response.closed is True
+    assert session.closed is True
+
+    # curl_cffi mode drops the User-Agent header so impersonation wins.
+    calls.clear()
+    response2 = FakeResponse(200)
+    session2 = FakeSession(response2)
+    monkeypatch.setattr(
+        desktop_service, '_speedtest_session', lambda: (session2, True))
+    result = desktop_service._probe_site_latency(
+        'https://missav.ai/', timeout=2.5)
+    assert result['ok'] is True and result['status'] == 200
+    headers = calls[0][1]['headers']
+    assert all(str(key).lower() != 'user-agent' for key in headers)
+    assert calls[0][1]['timeout'] == 2.5
+    assert response2.closed is True
+    assert session2.closed is True
+
+
+def test_probe_site_latency_failure_classification(monkeypatch):
+    import requests
+
+    class FakeResponse:
+        status_code = 200
+
+        def close(self):
+            pass
+
+    class RaisingSession:
+        def __init__(self, exc):
+            self.exc = exc
+            self.closed = False
+
+        def get(self, url, **kwargs):
+            raise self.exc
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(
+        config, 'proxy_request_kwargs',
+        lambda: {'proxies': {'http': '', 'https': '', 'all': ''}})
+
+    for exc, expected_error in (
+            (requests.exceptions.Timeout('slow'), 'timeout'),
+            (TimeoutError('slow'), 'timeout'),
+            (RuntimeError('secret http://x'), 'unreachable'),
+            (ConnectionError('down'), 'unreachable')):
+        session = RaisingSession(exc)
+        monkeypatch.setattr(
+            desktop_service, '_speedtest_session',
+            lambda session=session: (session, False))
+        result = desktop_service._probe_site_latency(
+            'https://supjav.com/')
+        assert result == {
+            'ok': False, 'latency_ms': None, 'status': None,
+            'error': expected_error,
+        }
+        assert 'secret' not in result['error']
+        assert 'http' not in result['error']
+        assert session.closed is True
+
+    # Even a session factory failure yields an unreachable result.
+    def broken_factory():
+        raise RuntimeError('cannot create session')
+
+    monkeypatch.setattr(desktop_service, '_speedtest_session', broken_factory)
+    result = desktop_service._probe_site_latency('https://hanime1.me/')
+    assert result == {
+        'ok': False, 'latency_ms': None, 'status': None,
+        'error': 'unreachable',
+    }

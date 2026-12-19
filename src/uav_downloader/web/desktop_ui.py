@@ -25,6 +25,10 @@ HTML = r'''<!doctype html>
 </form>
 </div>
 <div class="field"><span class="field-label" data-i18n="categoriesLabel">Categories</span><div id="categoryList" class="chips" role="group" aria-label="Categories" data-i18n-aria-label="categoriesLabel"></div><p id="catStatus" class="hint" role="status" aria-live="polite"></p></div>
+<div class="speedtest-row">
+<button type="button" id="speedTest" data-i18n="speedTest">Speed test</button>
+<span id="speedLatency" class="speed-latency" role="status" aria-live="polite"></span>
+</div>
 </div>
 <div class="selection-bar">
 <span id="selectedCount" class="selected-count" aria-live="polite">0 selected</span>
@@ -324,6 +328,10 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .toolbar-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .toolbar-row select{width:auto;min-width:118px}
 .speed-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.speedtest-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:12px}
+.speed-latency{font-size:.85rem;color:var(--muted);overflow-wrap:anywhere;min-height:1.2em}
+.speed-item.ok{color:var(--ok)}
+.speed-item.fail{color:var(--danger)}
 .filter-chip{display:inline-flex;align-items:center;gap:6px}
 .chip-count{font-size:.75em;opacity:.75;font-variant-numeric:tabular-nums}
 .dl-search-row{display:flex;gap:8px;align-items:center}
@@ -424,7 +432,8 @@ const I18N = {
     "startedCount": "Started {n} downloads", "pausedCount": "Paused {n} downloads",
     "cancelAllConfirm": "Cancel all active and pending downloads?", "clearQueueConfirm": "Clear the entire download list?",
     "exportComplete": "Queue exported", "pasteUnavailable": "Clipboard is unavailable.",
-    "subtitleLocalNeedMode": "Enable a subtitle mode in Settings first."
+    "subtitleLocalNeedMode": "Enable a subtitle mode in Settings first.",
+    "speedTest": "Speed test", "speedTesting": "Testing latency…", "speedTestFailed": "Speed test failed", "speedTestUnreachable": "unreachable"
   },
   "zh": {
     "tabBrowse": "浏览", "tabDownloads": "下载", "tabSettings": "设置", "tabsLabel": "分区",
@@ -469,7 +478,8 @@ const I18N = {
     "startedCount": "已开始 {n} 个下载", "pausedCount": "已暂停 {n} 个下载",
     "cancelAllConfirm": "取消所有进行中和等待中的下载？", "clearQueueConfirm": "清空整个下载列表？",
     "exportComplete": "队列已导出", "pasteUnavailable": "剪贴板不可用。",
-    "subtitleLocalNeedMode": "请先在设置中启用字幕模式。"
+    "subtitleLocalNeedMode": "请先在设置中启用字幕模式。",
+    "speedTest": "测速", "speedTesting": "测速中…", "speedTestFailed": "测速失败", "speedTestUnreachable": "不可达"
   }
 };
 
@@ -543,7 +553,9 @@ const state = {
   addStatus: null,
   downloadsStatus: null,
   settingsStatus: null,
-  authStatus: null
+  authStatus: null,
+  speedtestBusy: false,
+  speedtestStatus: null
 };
 
 function normalizeLang(lang) { return lang === "zh" || lang === "zh-Hans" ? "zh" : "en"; }
@@ -1081,6 +1093,7 @@ function updateDynamicI18n() {
   updateSelectionUI();
   updatePagerUI();
   applyDownloadFilter();
+  renderSpeedTest();
   renderProxyStatus();
   renderCfStatus();
   for (const card of state.cardByUrl.values()) {
@@ -1608,6 +1621,44 @@ function buildLanguageSelect() {
   if (Array.from(select.options).some(opt => opt.value === state.langCode)) select.value = state.langCode;
 }
 
+function renderSpeedTest() {
+  const button = $("speedTest");
+  if (!button) return;
+  button.disabled = Boolean(state.speedtestBusy);
+  const node = $("speedLatency");
+  if (!node) return;
+  const status = state.speedtestStatus;
+  if (!status) { node.textContent = ""; return; }
+  if (status.key) { node.textContent = t(status.key); return; }
+  const results = Array.isArray(status.results) ? status.results : [];
+  const frag = document.createDocumentFragment();
+  for (const result of results) {
+    if (!result || typeof result !== "object") continue;
+    if (frag.childNodes.length) frag.append(document.createTextNode(" · "));
+    const ok = result.ok === true;
+    const site = typeof result.site === "string" ? result.site : "";
+    const text = ok ? `${site} ${Math.round(Number(result.latency_ms) || 0)} ms` : `${site} ${t("speedTestUnreachable")}`;
+    frag.append(el("span", ok ? "speed-item ok" : "speed-item fail", text));
+  }
+  node.replaceChildren(frag);
+}
+
+async function runSpeedTest() {
+  if (state.speedtestBusy) return;
+  state.speedtestBusy = true;
+  state.speedtestStatus = {key: "speedTesting"};
+  renderSpeedTest();
+  try {
+    const data = await api("/api/speedtest", {});
+    state.speedtestStatus = {results: Array.isArray(data && data.results) ? data.results : []};
+  } catch (error) {
+    if (!error.auth) state.speedtestStatus = {key: "speedTestFailed"};
+  } finally {
+    state.speedtestBusy = false;
+    renderSpeedTest();
+  }
+}
+
 function renderProxyStatus() {
   const node = $("proxyStatus");
   if (!node) return;
@@ -1879,6 +1930,7 @@ function bindEvents() {
   });
   $("downloadSelected").addEventListener("click", handleDownloadSelected);
   $("clearSelection").addEventListener("click", clearSelectedVideos);
+  $("speedTest").addEventListener("click", () => runSpeedTest());
   $("addForm").addEventListener("submit", event => { event.preventDefault(); submitAddForm(); });
   $("clearFinished").addEventListener("click", handleClearFinished);
   $("dlDest").addEventListener("change", () => {
@@ -1970,6 +2022,7 @@ async function boot() {
       const first = state.sites.find(site => site && typeof site.key === "string");
       if (first) selectSite(first.key);
     }
+    runSpeedTest();
   } catch (error) {
     if (!error.auth) setAuthBanner({raw: error.message});
   }

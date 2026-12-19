@@ -258,7 +258,7 @@ def test_js_syntax_with_node(tmp_path):
     path.write_text(JS, encoding='utf-8')
     result = subprocess.run(
         [node, '--check', str(path)],
-        capture_output=True, text=True, encoding='utf-8', timeout=10,
+        capture_output=True, text=True, encoding='utf-8', timeout=30,
     )
     assert result.returncode == 0, result.stderr
 

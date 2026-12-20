@@ -86,7 +86,7 @@ _PREF_KEYS = frozenset({
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
     'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
     'clash_group', 'clash_timeout_ms', 'clash_concurrency',
-    'clash_auto_minutes',
+    'clash_auto_minutes', 'clash_enabled', 'clash_deep_check',
 })
 _VALID_THEMES = frozenset({'system', 'light', 'dark'})
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
@@ -402,6 +402,12 @@ class DesktopService:
             'clash_auto_minutes': self._pref(
                 config.get_clash_auto_minutes,
                 config.DEFAULT_CLASH_AUTO_MINUTES, int),
+            'clash_enabled': self._pref(
+                config.get_clash_enabled,
+                config.DEFAULT_CLASH_ENABLED, bool),
+            'clash_deep_check': self._pref(
+                config.get_clash_deep_check,
+                config.DEFAULT_CLASH_DEEP_CHECK, bool),
         }
 
     def bootstrap(self) -> dict:
@@ -548,19 +554,26 @@ class DesktopService:
             }
 
     def _clash_info(self) -> dict:
+        enabled = self._pref(
+            config.get_clash_enabled, config.DEFAULT_CLASH_ENABLED, bool)
         info = {
+            'enabled': enabled,
             'available': False,
             'transport': '',
             'endpoint': '',
             'version': '',
             'groups': [],
             'group': '',
+            'group_type': '',
+            'group_now': '',
             'nodes': [],
             'sites': [
                 {'key': key, 'url': url} for key, url in _SPEEDTEST_TARGETS
             ],
             'error': '',
         }
+        if not enabled:
+            return info
         try:
             client = self._clash_client()
             version, proxies, rules = clash_module.probe(client)
@@ -569,6 +582,7 @@ class DesktopService:
                 self._pref(config.get_clash_group, '', str))
             nodes = clash_module.group_nodes(
                 proxies, selected) if selected else []
+            group_data = proxies.get(selected) if isinstance(proxies, dict) else None
             transport = client.transport
             info.update({
                 'available': True,
@@ -577,6 +591,10 @@ class DesktopService:
                 'version': version,
                 'groups': groups,
                 'group': selected,
+                'group_type': str(group_data.get('type') or '')
+                if isinstance(group_data, dict) else '',
+                'group_now': str(group_data.get('now') or '')
+                if isinstance(group_data, dict) else '',
                 'nodes': nodes,
             })
         except Exception as exc:
@@ -592,14 +610,25 @@ class DesktopService:
             running = (
                 isinstance(self._clash_job, dict) and
                 self._clash_job.get('state') == 'running')
-        if running or not info['available'] or not info['nodes']:
+        if (running or not info['enabled'] or not info['available'] or
+                not info['nodes']):
             return {'info': info, 'job': self._clash_job_snapshot()}
         timeout_ms = self._pref(
             config.get_clash_timeout_ms, config.DEFAULT_CLASH_TIMEOUT_MS, int)
         concurrency = self._pref(
             config.get_clash_concurrency,
             config.DEFAULT_CLASH_CONCURRENCY, int)
+        deep_requested = self._pref(
+            config.get_clash_deep_check,
+            config.DEFAULT_CLASH_DEEP_CHECK, bool)
         client = self._clash_client()
+        port = 0
+        if deep_requested and info.get('group_type') == 'Selector':
+            try:
+                port = clash_module.proxy_port(
+                    clash_module.controller_config(client))
+            except Exception:
+                port = 0
         sites = [(s['key'], s['url']) for s in info['sites']]
         job = {
             'state': 'running',
@@ -623,10 +652,25 @@ class DesktopService:
 
         def runner():
             try:
-                clash_module.run_matrix(
+                results = clash_module.run_matrix(
                     client, info['group'], info['nodes'], sites,
                     timeout_ms=timeout_ms, concurrency=concurrency,
                     on_cell=on_cell)
+                if port > 0 and info.get('group_type') == 'Selector':
+                    reachable = [
+                        node for node in info['nodes']
+                        if any(results.get(node, {}).get(site_key, {}).get('ok')
+                               for site_key, _url in sites)
+                    ]
+                    with self._clash_lock:
+                        job['total'] = job['done'] + (
+                            len(reachable) * len(sites))
+                    if reachable:
+                        clash_module.deep_check_matrix(
+                            client, info['group'], info['nodes'], sites,
+                            results, port=port, timeout_ms=timeout_ms,
+                            on_cell=on_cell,
+                            original_now=info.get('group_now') or '')
                 with self._clash_lock:
                     job['state'] = 'done'
                     job['done'] = job['total']
@@ -1563,6 +1607,16 @@ class DesktopService:
             if not 0 <= value <= config.MAX_CLASH_AUTO_MINUTES:
                 raise ValueError('clash_auto_minutes is out of range')
             validated['clash_auto_minutes'] = value
+        if 'clash_enabled' in patch:
+            value = patch['clash_enabled']
+            if not isinstance(value, bool):
+                raise ValueError('clash_enabled must be a boolean')
+            validated['clash_enabled'] = value
+        if 'clash_deep_check' in patch:
+            value = patch['clash_deep_check']
+            if not isinstance(value, bool):
+                raise ValueError('clash_deep_check must be a boolean')
+            validated['clash_deep_check'] = value
 
         def _apply(callback):
             try:
@@ -1653,7 +1707,9 @@ class DesktopService:
                 ('clash_group', config.set_clash_group),
                 ('clash_timeout_ms', config.set_clash_timeout_ms),
                 ('clash_concurrency', config.set_clash_concurrency),
-                ('clash_auto_minutes', config.set_clash_auto_minutes)):
+                ('clash_auto_minutes', config.set_clash_auto_minutes),
+                ('clash_enabled', config.set_clash_enabled),
+                ('clash_deep_check', config.set_clash_deep_check)):
             if key in validated:
                 value = validated[key]
                 _apply(lambda setter=setter, value=value: setter(value))

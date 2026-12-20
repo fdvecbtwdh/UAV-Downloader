@@ -214,6 +214,8 @@ MIN_CLASH_CONCURRENCY = 1
 MAX_CLASH_CONCURRENCY = 32
 DEFAULT_CLASH_AUTO_MINUTES = 0
 MAX_CLASH_AUTO_MINUTES = 1440
+DEFAULT_CLASH_ENABLED = True
+DEFAULT_CLASH_DEEP_CHECK = True
 
 
 def _store_pref(key, value):
@@ -241,6 +243,28 @@ def _clash_int(key, default, minimum, maximum):
     if not minimum <= value <= maximum:
         return default
     return value
+
+
+def get_clash_enabled():
+    value = _load_prefs().get('clash_enabled')
+    if isinstance(value, bool):
+        return value
+    return DEFAULT_CLASH_ENABLED
+
+
+def set_clash_enabled(value):
+    return _store_pref('clash_enabled', bool(value))
+
+
+def get_clash_deep_check():
+    value = _load_prefs().get('clash_deep_check')
+    if isinstance(value, bool):
+        return value
+    return DEFAULT_CLASH_DEEP_CHECK
+
+
+def set_clash_deep_check(value):
+    return _store_pref('clash_deep_check', bool(value))
 
 
 def get_clash_mode():

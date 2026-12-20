@@ -29,7 +29,7 @@ _PREF_KEYS = frozenset({
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
     'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
     'clash_group', 'clash_timeout_ms', 'clash_concurrency',
-    'clash_auto_minutes',
+    'clash_auto_minutes', 'clash_enabled', 'clash_deep_check',
 })
 
 

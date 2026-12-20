@@ -226,6 +226,10 @@ HTML = r'''<!doctype html>
 </div>
 <div class="panel settings-panel">
 <h2 class="panel-title" data-i18n="clashHeading">Clash node test</h2>
+<div class="field">
+<label class="check-line" for="clashEnabled"><input id="clashEnabled" type="checkbox"><span data-i18n="clashEnabledLabel">Enable Clash integration</span></label>
+<label class="check-line" for="clashDeep"><input id="clashDeep" type="checkbox"><span data-i18n="clashDeepLabel">Real connectivity check (Cloudflare) — temporarily switches the active node while testing</span></label>
+</div>
 <div class="settings-grid">
 <div class="field">
 <label class="field-label" for="clashMode" data-i18n="clashModeLabel">Controller mode</label>
@@ -388,7 +392,10 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .clash-table th{position:sticky;top:0;background:var(--strip-bg);color:var(--muted);font-weight:600}
 .clash-node{max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .clash-ok{color:var(--ok)}
+.clash-warn{color:var(--warn)}
 .clash-fail{color:var(--danger)}
+.clash-sortable{cursor:pointer;user-select:none}
+.clash-sortable:hover{color:var(--text)}
 .hint{font-size:.82rem;color:var(--muted);margin:0}
 .empty-hint{color:var(--muted);text-align:center;padding:28px 12px;border:1px dashed var(--border-strong);border-radius:var(--radius);margin:0}
 .video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
@@ -575,8 +582,11 @@ const I18N = {
     "clashRefresh": "Refresh groups", "clashTest": "Test all nodes × sites", "clashNode": "Node",
     "clashConnected": "Clash controller: {transport} · {endpoint} ({version}) · group {group} ({count} nodes)",
     "clashUnavailable": "Cannot reach the Clash controller. Make sure Clash is running and check the controller settings.",
-    "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {failed} unavailable ({total} checks)",
-    "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashSaved": "Clash settings saved",
+    "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {blocked} blocked, {failed} unavailable ({total} checks)",
+    "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashBlockedCell": "blocked",
+    "clashSaved": "Clash settings saved", "clashDisabled": "Clash integration is off.",
+    "clashEnabledLabel": "Enable Clash integration",
+    "clashDeepLabel": "Real connectivity check (Cloudflare) — temporarily switches the active node while testing",
     "clashResultsLabel": "Node availability results",
     "historyLabel": "Watch history", "historySearchPlaceholder": "Search history…", "historyClear": "Clear history",
     "historyEmpty": "No watch history yet.", "historyLoading": "Loading history…", "historyCount": "{n} item(s)",
@@ -653,8 +663,11 @@ const I18N = {
     "clashRefresh": "刷新分组", "clashTest": "测试全部节点 × 站点", "clashNode": "节点",
     "clashConnected": "Clash 控制接口：{transport} · {endpoint}（{version}）· 分组 {group}（{count} 个节点）",
     "clashUnavailable": "无法连接 Clash 控制接口，请确认 Clash 正在运行并检查控制器设置。",
-    "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{failed} 个不可用（共 {total} 项）",
-    "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashSaved": "Clash 设置已保存",
+    "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{blocked} 个被拦截，{failed} 个不可用（共 {total} 项）",
+    "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashBlockedCell": "被拦截",
+    "clashSaved": "Clash 设置已保存", "clashDisabled": "Clash 功能已关闭。",
+    "clashEnabledLabel": "启用 Clash 功能",
+    "clashDeepLabel": "实际连通性检测（Cloudflare）——测试时会临时切换当前节点",
     "clashResultsLabel": "节点可用性结果",
     "historyLabel": "观看历史", "historySearchPlaceholder": "搜索历史…", "historyClear": "清空历史",
     "historyEmpty": "还没有观看记录。", "historyLoading": "正在读取历史…", "historyCount": "{n} 条记录",
@@ -765,6 +778,8 @@ const state = {
   clashBusy: false,
   clashPollTimer: null,
   clashAutoTimer: null,
+  clashSortKey: null,
+  clashSortDir: 1,
   uiModeBusy: false
 };
 
@@ -2489,6 +2504,8 @@ function syncClashInputs() {
   $("clashTimeout").value = String(Number(prefs.clash_timeout_ms) || 5000);
   $("clashConcurrency").value = String(Number(prefs.clash_concurrency) || 12);
   $("clashAuto").value = String(Number(prefs.clash_auto_minutes) || 0);
+  $("clashEnabled").checked = prefs.clash_enabled !== false;
+  $("clashDeep").checked = prefs.clash_deep_check !== false;
   syncClashGroupSelect();
 }
 
@@ -2496,7 +2513,16 @@ function renderClashStatus() {
   const node = $("clashStatus");
   if (!node) return;
   const info = state.clashInfo;
+  const disabled = Boolean(info && info.enabled === false);
+  const testBtn = $("clashTest");
+  if (testBtn) testBtn.disabled = disabled || Boolean(state.clashBusy);
+  const refreshBtn = $("clashRefresh");
+  if (refreshBtn) refreshBtn.disabled = disabled;
   if (!info) { renderStatus(node, null); return; }
+  if (disabled) {
+    renderStatus(node, {raw: t("clashDisabled")});
+    return;
+  }
   if (info.available) {
     renderStatus(node, {raw: t("clashConnected", {
       transport: typeof info.transport === "string" ? info.transport : "",
@@ -2509,6 +2535,50 @@ function renderClashStatus() {
     const detail = typeof info.error === "string" && info.error ? " · " + info.error : "";
     renderStatus(node, {raw: t("clashUnavailable") + detail});
   }
+}
+
+function clashSortValue(node, key, results) {
+  if (key === "__node__") return String(node);
+  const cells = results[node] && typeof results[node] === "object" ? results[node] : {};
+  const cell = cells[key];
+  if (!cell || typeof cell !== "object") return null;
+  const delay = Number(cell.delay_ms);
+  if (cell.delay_ms === null || cell.delay_ms === undefined || !Number.isFinite(delay)) return null;
+  return delay;
+}
+
+function clashSortedNodes(nodes, results) {
+  const key = state.clashSortKey;
+  const dir = state.clashSortDir === -1 ? -1 : 1;
+  if (!key) return nodes.slice();
+  return nodes.slice().sort((a, b) => {
+    const va = clashSortValue(a, key, results);
+    const vb = clashSortValue(b, key, results);
+    if (key === "__node__") return dir * String(va).localeCompare(String(vb));
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    return dir * (va - vb);
+  });
+}
+
+function clashHeaderCell(label, key) {
+  const active = state.clashSortKey === key;
+  const arrow = active ? (state.clashSortDir === -1 ? " ▼" : " ▲") : "";
+  const th = el("th", "clash-sortable", label + arrow);
+  th.dataset.sortKey = key;
+  th.tabIndex = 0;
+  if (active) th.setAttribute("aria-sort", state.clashSortDir === -1 ? "descending" : "ascending");
+  const activate = () => {
+    if (state.clashSortKey === key) state.clashSortDir = state.clashSortDir === 1 ? -1 : 1;
+    else { state.clashSortKey = key; state.clashSortDir = 1; }
+    renderClashResults();
+  };
+  th.addEventListener("click", activate);
+  th.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
+  });
+  return th;
 }
 
 function renderClashResults() {
@@ -2525,6 +2595,7 @@ function renderClashResults() {
   const nodes = Array.isArray(job.nodes) ? job.nodes.filter(node => typeof node === "string" && node) : [];
   const results = job.results && typeof job.results === "object" ? job.results : {};
   let ok = 0;
+  let blocked = 0;
   let failed = 0;
   for (const node of nodes) {
     const cells = results[node] && typeof results[node] === "object" ? results[node] : {};
@@ -2532,25 +2603,27 @@ function renderClashResults() {
       const cell = cells[site.key];
       if (!cell || typeof cell !== "object") continue;
       if (cell.ok === true) ok++;
+      else if (cell.state === "blocked") blocked++;
       else failed++;
     }
   }
   if (job.state === "running") setText(progress, t("clashProgress", {done: Number(job.done) || 0, total: Number(job.total) || 0}));
   else if (job.state === "error") setText(progress, t("clashFailed", {error: typeof job.error === "string" ? job.error : ""}));
-  else if (job.state === "done") setText(progress, t("clashDone", {ok, failed, total: Number(job.total) || (ok + failed)}));
+  else if (job.state === "done") setText(progress, t("clashDone", {ok, blocked, failed, total: Number(job.total) || (ok + blocked + failed)}));
   else setText(progress, "");
   if (!sites.length || !nodes.length) {
     container.replaceChildren();
     return;
   }
+  const ordered = clashSortedNodes(nodes, results);
   const table = el("table", "clash-table");
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  headRow.append(el("th", "clash-node", t("clashNode")));
-  for (const site of sites) headRow.append(el("th", "", site.key));
+  headRow.append(clashHeaderCell(t("clashNode"), "__node__"));
+  for (const site of sites) headRow.append(clashHeaderCell(site.key, site.key));
   thead.append(headRow);
   const tbody = document.createElement("tbody");
-  for (const node of nodes) {
+  for (const node of ordered) {
     const row = document.createElement("tr");
     const nameCell = el("td", "clash-node", node);
     nameCell.title = node;
@@ -2562,10 +2635,19 @@ function renderClashResults() {
       let cls = "";
       if (cell && typeof cell === "object") {
         if (cell.ok === true) { text = Math.round(Number(cell.delay_ms) || 0) + " ms"; cls = "clash-ok"; }
+        else if (cell.state === "blocked") { text = t("clashBlockedCell"); cls = "clash-warn"; }
         else { text = t("clashFailCell"); cls = "clash-fail"; }
       }
       const td = el("td", cls, text);
-      if (cell && cell.ok !== true && typeof cell.error === "string" && cell.error) td.title = cell.error;
+      if (cell && cell.ok !== true) {
+        const detail = [];
+        if (typeof cell.error === "string" && cell.error) detail.push(cell.error);
+        if (cell.status !== undefined && cell.status !== null) detail.push("HTTP " + cell.status);
+        if (cell.delay_ms !== undefined && cell.delay_ms !== null) detail.push(Math.round(Number(cell.delay_ms)) + " ms");
+        if (detail.length) td.title = detail.join(" · ");
+      } else if (cell && cell.ok === true && cell.status !== undefined && cell.status !== null) {
+        td.title = "HTTP " + cell.status;
+      }
       row.append(td);
     }
     tbody.append(row);
@@ -2603,6 +2685,7 @@ function scheduleClashPoll() {
 
 async function runClashTest() {
   if (state.clashBusy) return;
+  if (state.clashInfo && state.clashInfo.enabled === false) return;
   state.clashBusy = true;
   const button = $("clashTest");
   if (button) button.disabled = true;
@@ -2618,12 +2701,14 @@ async function runClashTest() {
     if (!error.auth) setSettingsStatus({raw: error.message});
   } finally {
     state.clashBusy = false;
-    if (button) button.disabled = false;
+    if (button) button.disabled = Boolean(state.clashInfo && state.clashInfo.enabled === false);
   }
 }
 
 async function saveClashPrefs() {
   const body = {
+    clash_enabled: $("clashEnabled").checked,
+    clash_deep_check: $("clashDeep").checked,
     clash_mode: $("clashMode").value,
     clash_controller: $("clashController").value.trim(),
     clash_secret: $("clashSecret").value.trim(),
@@ -2649,6 +2734,7 @@ async function saveClashPrefs() {
 
 function scheduleClashAuto() {
   if (state.clashAutoTimer !== null) { clearInterval(state.clashAutoTimer); state.clashAutoTimer = null; }
+  if (state.prefs && state.prefs.clash_enabled === false) return;
   const minutes = Number(state.prefs && state.prefs.clash_auto_minutes) || 0;
   if (!(minutes > 0)) return;
   const interval = Math.min(1440, Math.max(1, Math.round(minutes))) * 60000;

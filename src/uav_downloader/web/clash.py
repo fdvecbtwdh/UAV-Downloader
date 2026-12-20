@@ -279,28 +279,33 @@ class ClashClient:
             raise ClashError('No Clash controller is available')
         return transports
 
-    def get_json(self, path: str) -> dict:
+    def _call(self, method: str, path: str, body=None,
+              ok_statuses=(200,)) -> dict:
         errors = []
         for transport in self._build_transports():
             try:
                 status, payload = transport.request(
-                    'GET', path, timeout=self.timeout)
+                    method, path, body=body, timeout=self.timeout)
             except ClashError as exc:
                 errors.append(str(exc))
                 continue
-            if status != 200:
+            if status not in ok_statuses:
                 message = ''
                 if isinstance(payload, dict):
                     message = payload.get('message') or payload.get('error') or ''
                 raise ClashError(
                     str(message) or f'Controller returned HTTP {status}',
                     status=status)
-            if isinstance(payload, dict):
-                self.transport = transport
-                return payload
-            errors.append('Invalid controller response')
+            self.transport = transport
+            return payload if isinstance(payload, dict) else {}
         raise ClashError('; '.join(dict.fromkeys(errors))
                          if errors else 'Clash controller is not available')
+
+    def get_json(self, path: str) -> dict:
+        return self._call('GET', path, ok_statuses=(200,))
+
+    def put_json(self, path: str, body) -> dict:
+        return self._call('PUT', path, body=body, ok_statuses=(200, 204))
 
     def version(self) -> dict:
         return self.get_json('/version')
@@ -423,7 +428,9 @@ def group_delay(client, group: str, url: str, timeout_ms: int) -> dict:
     """Test every member of a proxy group in one controller request.
 
     mihomo runs the checks for all group members in parallel and returns
-    ``{node: delay_ms}``; members that fail are simply absent.
+    ``{node: delay_ms}``; members that fail are simply absent.  Any HTTP
+    response counts as success here (even a 403 Cloudflare page), which is
+    why a deep connectivity pass exists for the strict check.
     """
     safe_group = urllib.parse.quote(str(group), safe='')
     safe_url = urllib.parse.quote(str(url), safe='')
@@ -435,6 +442,177 @@ def group_delay(client, group: str, url: str, timeout_ms: int) -> dict:
     if not isinstance(payload, dict):
         raise ClashError('Invalid group delay response')
     return payload
+
+
+def controller_config(client) -> dict:
+    """Return the controller's runtime settings (ports, mode), tolerating errors."""
+    try:
+        data = client.get_json('/configs')
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def proxy_port(cfg) -> int:
+    """Pick the local HTTP proxy port (mixed-port first, then the HTTP port)."""
+    if not isinstance(cfg, dict):
+        return 0
+    for key in ('mixed-port', 'port'):
+        try:
+            value = int(cfg.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if 0 < value < 65536:
+            return value
+    return 0
+
+
+BROWSER_UA = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+)
+
+
+def classify_response(status, headers) -> dict:
+    """Map one real HTTP response to ok / blocked (Cloudflare) / error."""
+    try:
+        status = int(status or 0)
+    except (TypeError, ValueError):
+        status = 0
+    lowered = {}
+    if headers is not None:
+        try:
+            for key, value in headers.items():
+                lowered[str(key).lower()] = str(value).lower()
+        except Exception:
+            lowered = {}
+    mitigated = lowered.get('cf-mitigated', '')
+    server = lowered.get('server', '')
+    cloudflare = 'cloudflare' in server or bool(mitigated)
+    if mitigated == 'challenge' or status in (403, 429) or (
+            status == 503 and 'cloudflare' in server):
+        return {
+            'state': 'blocked',
+            'status': status or None,
+            'error': 'Cloudflare' if cloudflare else f'HTTP {status}',
+        }
+    if 200 <= status < 400:
+        return {'state': 'ok', 'status': status, 'error': ''}
+    return {'state': 'error', 'status': status or None,
+            'error': f'HTTP {status}' if status else 'Invalid response'}
+
+
+def probe_site(url: str, port: int, timeout_s: float, *, session=None,
+               user_agent: str = BROWSER_UA) -> dict:
+    """Send one real HTTP request through the currently selected node.
+
+    Uses HEAD (headers only, negligible traffic) and falls back to a
+    streaming GET that is closed without reading the body when HEAD is
+    rejected.  Never raises.
+    """
+    try:
+        import requests
+    except Exception:
+        return {'state': 'error', 'status': None, 'error': 'requests unavailable'}
+    proxies = {
+        'http': f'http://127.0.0.1:{int(port)}',
+        'https': f'http://127.0.0.1:{int(port)}',
+    }
+    own = session is None
+    if own:
+        session = requests.Session()
+        session.trust_env = False
+    headers = {'User-Agent': user_agent}
+    try:
+        response = session.request(
+            'HEAD', url, proxies=proxies, timeout=timeout_s,
+            allow_redirects=True, headers=headers)
+        status = getattr(response, 'status_code', 0)
+        response_headers = getattr(response, 'headers', {})
+        try:
+            response.close()
+        except Exception:
+            pass
+        if int(status or 0) in (405, 501):
+            response = session.request(
+                'GET', url, proxies=proxies, timeout=timeout_s,
+                allow_redirects=True, headers=headers, stream=True)
+            status = getattr(response, 'status_code', 0)
+            response_headers = getattr(response, 'headers', {})
+            try:
+                response.close()
+            except Exception:
+                pass
+        return classify_response(status, response_headers)
+    except Exception as exc:
+        name = type(exc).__name__
+        state = 'timeout' if 'timeout' in name.lower() else 'error'
+        return {'state': state, 'status': None, 'error': name[:120]}
+    finally:
+        if own:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+
+def select_group(client, group: str, name: str) -> None:
+    """Select one member in a Selector group (PUT /proxies/{group})."""
+    path = '/proxies/' + urllib.parse.quote(str(group), safe='')
+    client.put_json(path, {'name': str(name)})
+
+
+def deep_check_matrix(client, group: str, nodes, sites, results, *,
+                      port: int, timeout_ms: int, on_cell=None,
+                      probe=None, original_now: str = '') -> dict:
+    """Strict availability pass: temporarily switch the group per node.
+
+    For every node that passed the delay pass, the group selection is moved
+    to that node and one tiny real request per site is made through Clash's
+    local HTTP port; Cloudflare challenges and HTTP errors are recorded in
+    the cell's ``state``/``status`` fields.  The original selection is
+    restored at the end.  Only headers are transferred (HEAD requests).
+    """
+    probe = probe or probe_site
+    pairs = [(str(site), str(url)) for site, url in sites]
+    timeout_s = max(2.0, min(15.0, float(timeout_ms) / 1000.0))
+    node_names = [str(node) for node in nodes]
+    reachable = [
+        node for node in node_names
+        if any(results.get(node, {}).get(site, {}).get('ok')
+               for site, _url in pairs)
+    ]
+    try:
+        for node in reachable:
+            select_group(client, group, node)
+            for site, url in pairs:
+                base = results.get(node, {}).get(site, {})
+                outcome = probe(url, port, timeout_s)
+                if not isinstance(outcome, dict):
+                    outcome = {'state': 'error', 'status': None,
+                               'error': 'invalid probe result'}
+                state = str(outcome.get('state') or 'error')
+                ok = state == 'ok'
+                cell = {
+                    'ok': ok,
+                    'delay_ms': base.get('delay_ms'),
+                    'error': '' if ok else str(outcome.get('error') or '')[:120],
+                    'state': state,
+                    'status': outcome.get('status'),
+                }
+                results.setdefault(node, {})[site] = cell
+                if on_cell is not None:
+                    try:
+                        on_cell(node, site, cell)
+                    except Exception:
+                        pass
+    finally:
+        if original_now:
+            try:
+                select_group(client, group, original_now)
+            except Exception:
+                pass
+    return results
 
 
 def run_matrix(client, group: str, nodes, sites, *,
@@ -471,11 +649,13 @@ def run_matrix(client, group: str, nodes, sites, *,
                     and value > 0):
                 cells[node] = {
                     'ok': True, 'delay_ms': int(value), 'error': '',
+                    'state': 'ok', 'status': None,
                 }
             else:
                 cells[node] = {
                     'ok': False, 'delay_ms': None,
                     'error': error or 'timeout',
+                    'state': 'unreachable', 'status': None,
                 }
         with lock:
             for node in node_names:
@@ -511,7 +691,9 @@ __all__ = [
     'MAX_TIMEOUT_MS', 'DEFAULT_CONCURRENCY', 'MIN_CONCURRENCY',
     'MAX_CONCURRENCY', 'DEFAULT_AUTO_MINUTES', 'MAX_AUTO_MINUTES',
     'VALID_MODES', 'GROUP_TYPES', 'NON_NODE_TYPES', 'DEFAULT_SITES',
-    'normalize_pipe_name', 'discover_pipe', 'probe', 'group_map',
-    'group_nodes', 'pick_group', 'groups_summary', 'delay_test',
-    'group_delay', 'run_matrix',
+    'BROWSER_UA', 'normalize_pipe_name', 'discover_pipe', 'probe',
+    'group_map', 'group_nodes', 'pick_group', 'groups_summary',
+    'delay_test', 'group_delay', 'run_matrix', 'controller_config',
+    'proxy_port', 'classify_response', 'probe_site', 'select_group',
+    'deep_check_matrix',
 ]

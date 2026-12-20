@@ -42,7 +42,7 @@ PREF_KEYS = {
     'system_proxy_status', 'system_proxy_url',
     'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
     'clash_group', 'clash_timeout_ms', 'clash_concurrency',
-    'clash_auto_minutes',
+    'clash_auto_minutes', 'clash_enabled', 'clash_deep_check',
 }
 
 
@@ -76,6 +76,8 @@ def expected_prefs(dest, **overrides):
         'clash_timeout_ms': 5000,
         'clash_concurrency': 12,
         'clash_auto_minutes': 0,
+        'clash_enabled': True,
+        'clash_deep_check': True,
     }
     prefs.update(overrides)
     return prefs
@@ -98,6 +100,8 @@ def assert_pref_types(prefs):
         assert isinstance(prefs[key], float)
     assert isinstance(prefs['notify_on_complete'], bool)
     assert isinstance(prefs['fast_engine'], bool)
+    assert isinstance(prefs['clash_enabled'], bool)
+    assert isinstance(prefs['clash_deep_check'], bool)
 
 
 @pytest.fixture(autouse=True)
@@ -133,6 +137,8 @@ def isolate_prefs(monkeypatch, tmp_path):
         'clash_timeout_ms': 5000,
         'clash_concurrency': 12,
         'clash_auto_minutes': 0,
+        'clash_enabled': True,
+        'clash_deep_check': True,
         'cf_overrides': {},
         'download_schedule': '',
     }
@@ -373,6 +379,22 @@ def isolate_prefs(monkeypatch, tmp_path):
         state['clash_auto_minutes'] = int(value)
         return int(value)
 
+    def get_clash_enabled():
+        return state['clash_enabled']
+
+    def set_clash_enabled(value):
+        calls.append(('clash_enabled', value))
+        state['clash_enabled'] = bool(value)
+        return bool(value)
+
+    def get_clash_deep_check():
+        return state['clash_deep_check']
+
+    def set_clash_deep_check(value):
+        calls.append(('clash_deep_check', value))
+        state['clash_deep_check'] = bool(value)
+        return bool(value)
+
     def _norm_cf_host(host):
         h = str(host or '').strip().lower().rstrip('.')
         if ':' in h:
@@ -462,6 +484,10 @@ def isolate_prefs(monkeypatch, tmp_path):
     monkeypatch.setattr(config, 'set_clash_concurrency', set_clash_concurrency)
     monkeypatch.setattr(config, 'get_clash_auto_minutes', get_clash_auto_minutes)
     monkeypatch.setattr(config, 'set_clash_auto_minutes', set_clash_auto_minutes)
+    monkeypatch.setattr(config, 'get_clash_enabled', get_clash_enabled)
+    monkeypatch.setattr(config, 'set_clash_enabled', set_clash_enabled)
+    monkeypatch.setattr(config, 'get_clash_deep_check', get_clash_deep_check)
+    monkeypatch.setattr(config, 'set_clash_deep_check', set_clash_deep_check)
     monkeypatch.setattr(config, 'refresh_system_proxy', refresh_system_proxy)
     monkeypatch.setattr(config, 'cf_override_hosts', cf_override_hosts)
     monkeypatch.setattr(config, 'get_cf_override', get_cf_override)
@@ -2648,6 +2674,8 @@ def test_clash_prefs_validation_and_round_trip(
         'clash_timeout_ms': 8000,
         'clash_concurrency': 6,
         'clash_auto_minutes': 30,
+        'clash_enabled': False,
+        'clash_deep_check': False,
     })
     assert status == 200
     prefs = json_payload(body)['prefs']
@@ -2659,6 +2687,10 @@ def test_clash_prefs_validation_and_round_trip(
     assert prefs['clash_timeout_ms'] == 8000
     assert prefs['clash_concurrency'] == 6
     assert prefs['clash_auto_minutes'] == 30
+    assert prefs['clash_enabled'] is False
+    assert prefs['clash_deep_check'] is False
+    assert ('clash_enabled', False) in calls
+    assert ('clash_deep_check', False) in calls
     assert ('clash_mode', 'pipe') in calls
     assert ('clash_timeout_ms', 8000) in calls
     assert isolate_prefs.state['clash_timeout_ms'] == 8000
@@ -2674,9 +2706,15 @@ def test_clash_prefs_validation_and_round_trip(
             ('clash_concurrency', 0), ('clash_concurrency', 33),
             ('clash_concurrency', False),
             ('clash_auto_minutes', -1), ('clash_auto_minutes', 1441),
-            ('clash_auto_minutes', '30')):
+            ('clash_auto_minutes', '30'),
+            ('clash_enabled', 1), ('clash_enabled', 'true'),
+            ('clash_enabled', None),
+            ('clash_deep_check', 0), ('clash_deep_check', 'false'),
+            ('clash_deep_check', [])):
         assert http_request(base, '/api/prefs', {key: bad})[0] == 400, (key, bad)
     assert isolate_prefs.state['clash_timeout_ms'] == 8000
+    assert isolate_prefs.state['clash_enabled'] is False
+    assert isolate_prefs.state['clash_deep_check'] is False
 
 
 class FakeClashTransport:
@@ -2764,11 +2802,110 @@ def test_clash_status_and_test_routes(
     assert job['nodes'] == ['Node A', 'Node B']
     assert job['total'] == 10 and job['done'] == 10
     cell = job['results']['Node A']['JableTV']
-    assert cell == {'ok': True, 'delay_ms': 123, 'error': ''}
+    assert cell == {'ok': True, 'delay_ms': 123, 'error': '',
+                    'state': 'ok', 'status': None}
     failed = job['results']['Node B']['JableTV']
     assert failed['ok'] is False and failed['delay_ms'] is None
+    assert failed['state'] == 'unreachable' and failed['status'] is None
     timeout_cell = job['results']['Node A']['MissAV']
     assert timeout_cell['ok'] is False and timeout_cell['error'] == 'Timeout'
+    assert timeout_cell['state'] == 'unreachable'
+    assert timeout_cell['status'] is None
+
+
+class FakeDeepClashClient(FakeClashClient):
+    put_calls = []
+
+    def get_json(self, path):
+        if path == '/configs':
+            return {'mixed-port': 7890, 'port': 7891}
+        if '/group/' in path and '/delay' in path:
+            if 'jable' in path:
+                return {'Node A': 120, 'Node B': 340}
+            raise desktop_service.clash_module.ClashError('Timeout', status=504)
+        raise desktop_service.clash_module.ClashError('unexpected ' + path)
+
+    def put_json(self, path, body):
+        FakeDeepClashClient.put_calls.append((path, body))
+        return {}
+
+
+def test_clash_deep_check_route_switches_and_restores_node(
+        service_factory, server_factory, monkeypatch):
+    FakeDeepClashClient.instances = []
+    FakeDeepClashClient.put_calls = []
+    monkeypatch.setattr(
+        desktop_service.clash_module, 'ClashClient', FakeDeepClashClient)
+    probed = []
+
+    def fake_probe(url, port, timeout_s):
+        probed.append((url, port, timeout_s))
+        if 'jable' in url:
+            return {'state': 'ok', 'status': 200, 'error': ''}
+        return {'state': 'blocked', 'status': 403, 'error': 'Cloudflare'}
+
+    monkeypatch.setattr(desktop_service.clash_module, 'probe_site', fake_probe)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+
+    status, _headers, body = http_request(base, '/api/clash/status', {})
+    assert status == 200
+    info = json_payload(body)['info']
+    assert info['enabled'] is True
+    assert info['group_type'] == 'Selector'
+    assert info['group_now'] == 'Node A'
+
+    status, _headers, _body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    job = None
+    for _ in range(100):
+        status, _headers, body = http_request(base, '/api/clash/status', {})
+        job = json_payload(body)['job']
+        if job and job['state'] != 'running':
+            break
+        time.sleep(0.05)
+    assert job is not None and job['state'] == 'done', job
+    assert job['total'] == 20 and job['done'] == 20
+    ok_cell = job['results']['Node A']['JableTV']
+    assert ok_cell == {'ok': True, 'delay_ms': 120, 'error': '',
+                       'state': 'ok', 'status': 200}
+    blocked = job['results']['Node A']['MissAV']
+    assert blocked == {'ok': False, 'delay_ms': None, 'error': 'Cloudflare',
+                       'state': 'blocked', 'status': 403}
+    assert job['results']['Node B']['JableTV']['ok'] is True
+    assert job['results']['Node B']['JableTV']['delay_ms'] == 340
+
+    names = [body['name'] for _path, body in FakeDeepClashClient.put_calls]
+    assert names == ['Node A', 'Node B', 'Node A']
+    assert all(path.startswith('/proxies/') and '%F0%9F%9A%80' in path
+               for path, _body in FakeDeepClashClient.put_calls)
+    assert len(probed) == 10
+    assert probed[0][1:] == (7890, 5.0)
+
+
+def test_clash_disabled_pref_hides_and_blocks_tests(
+        service_factory, server_factory, monkeypatch, isolate_prefs):
+    FakeClashClient.instances = []
+    monkeypatch.setattr(
+        desktop_service.clash_module, 'ClashClient', FakeClashClient)
+    isolate_prefs.state['clash_enabled'] = False
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+
+    status, _headers, body = http_request(base, '/api/clash/status', {})
+    assert status == 200
+    data = json_payload(body)
+    assert data['job'] is None
+    info = data['info']
+    assert info['enabled'] is False
+    assert info['available'] is False
+    assert info['groups'] == [] and info['nodes'] == []
+    assert FakeClashClient.instances == []
+
+    status, _headers, body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    data = json_payload(body)
+    assert data['job'] is None
+    assert data['info']['enabled'] is False
+    assert FakeClashClient.instances == []
 
 
 def test_clash_status_reports_unavailable_controller(

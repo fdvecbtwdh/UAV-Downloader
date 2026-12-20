@@ -43,7 +43,7 @@
 - **历史**：记录你在浏览页打开过的视频（标题、站点、封面、观看时间），按最近观看排序，可搜索、重新观看、直接下载或清空；保存在 `%APPDATA%\UAV Downloader\watch_history.json`（最多 300 条，按网址去重）。
 - **全部重试**：一键重排未完成、失败、暂停、取消，以及「已下载但带字幕失败」的条目。
 - **网络错误提示**：常见网络报错下方附一行处理建议，例如「连接超时，请尝试检查代理（如 Clash）或切换节点后重试」。
-- **Clash 节点可用性测试**（设置 → Clash 节点测试）：经本地 Clash / mihomo 控制器，测出当前分组所有节点 × 五个站点的延迟与可用性并表格展示；默认自动发现 Clash Party 命名管道，也可填 HTTP 控制器地址与密钥，超时、并发、自动测试间隔、分组等参数都在设置里。
+- **Clash 节点可用性测试**（设置 → Clash 节点测试，默认启用，可在设置里关闭）：经本地 Clash / mihomo 控制器，测出当前分组所有节点 × 五个站点的延迟并表格展示；点击任意表头（节点名或站点列）可按延迟升序 ▲ / 降序 ▼ 排序。除了延迟还做实际连通性检测（`clash_deep_check`，默认开启）：延迟接口会把 403/404 等任何 HTTP 响应都算成功，因此对延迟可达的节点逐个临时切换当前分组节点，经 Clash 本地端口发 HEAD 请求（只取响应头，流量极小），把 Cloudflare 拦截标为黄字「被拦截」（悬停看 HTTP 状态/延迟），结束后恢复原节点——测试期间会短暂切换当前节点，正在下载时请避开。默认自动发现 Clash Party 命名管道，也可填 HTTP 控制器地址与密钥；超时、并发、自动测试间隔、分组等参数都在设置里。
 - **高速多连接下载引擎**（默认开启）：分片 Range 探测、并发小块下载、失败回退；可在设置里关闭或调整峰值连接数（4–64，默认 24）。
 - **其他**：站点延迟测速、深链（`uav-browser --url`）、明暗主题与中英文界面、修复偶发连接重置。
 
@@ -62,7 +62,7 @@ uav-browser --nogui --url "..." -o D:\videos         # 无界面下载（同上�
 - 设置与队列保存在 `%APPDATA%\UAV Downloader\`，与上游共用 `download_queue.csv` / `ui_prefs.json`，两个界面不要同时打开。
 - 本机可以把启动命令存成 `UAV-Browser.cmd` 双击运行（本机自建，不入库）。
 - 代理：设置 → 代理选「使用 Windows 系统代理」（如 Clash）或手填地址；`direct` 为直连。
-- 常用偏好：`ui_mode`（`video`/`lite`）、`fast_engine` / `fast_connections`、`clash_mode`（`auto`/`http`/`pipe`）、`clash_controller`、`clash_timeout_ms`、`clash_auto_minutes`。
+- 常用偏好：`ui_mode`（`video`/`lite`）、`fast_engine` / `fast_connections`、`clash_mode`（`auto`/`http`/`pipe`）、`clash_controller`、`clash_timeout_ms`、`clash_auto_minutes`、`clash_enabled` / `clash_deep_check`（默认 `true`）。
 
 ## 测试
 

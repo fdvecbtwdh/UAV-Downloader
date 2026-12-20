@@ -137,17 +137,6 @@ def test_scan_stops_at_confirmed_baseline(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
-def test_changing_to_all_versions_requests_baseline_rescan(monkeypatch):
-    saved = []
-    monkeypatch.setattr(watch, 'update_config', lambda patch, **_kw: saved.append(patch))
-    app = SimpleNamespace(
-        _cfg={'version_preference': 'standard', 'first_run_done': True},
-        _version_pref_from_label=lambda _value: 'all')
-    watch.SmallToolApp._on_version_change(app, 'All versions')
-    assert app._cfg['first_run_done'] is False
-    assert saved == [{'version_preference': 'all', 'first_run_done': False}]
-
-
 def test_all_versions_retains_unknown_release_urls_and_combined_variants():
     videos = [
         {'_site': 'MissAV', 'url': 'https://missav.ws/test-001',

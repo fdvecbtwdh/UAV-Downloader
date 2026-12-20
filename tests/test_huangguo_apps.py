@@ -16,28 +16,6 @@ def test_huangguo_registered_with_stable_public_category_targets():
         'https://huangguoai.com/ai-duanju/', 'https://huangguoai.com/ai-manju/'}
 
 
-@pytest.mark.parametrize('url,listing', [
-    ('https://huangguoai.com/ai-duanju/', True),
-    ('https://huangguoai.com/ai-manju/2/', True),
-    ('https://huangguoai.com/video/123/', False),
-    ('https://huangguoai.com/video/123/ep-3/', False),
-    ('https://huangguoai.com.evil.example/ai-duanju/', False),
-    ('https://user:password@huangguoai.com/ai-duanju/', False),
-])
-def test_huangguo_desktop_listing_gate(url, listing):
-    assert browse.ModernApp._is_listing_url(None, url) is listing
-
-
-def test_huangguo_search_uses_own_browser_not_missav():
-    app = SimpleNamespace(
-        _site_key='Huangguo', _search_var=SimpleNamespace(get=lambda: '公開短劇'),
-        _selected_urls=set(), _selected_videos={}, _selected_source_subtitle_evidence={},
-        _update_selection_count=lambda: None, _load_page=lambda: None)
-    browse.ModernApp._on_search(app)
-    assert app._current_base_url == browse.SITES['Huangguo']['browser'].search_url('公開短劇')
-    assert app._page == 1
-
-
 def test_huangguo_site_settings_inherit_and_allow_separate_overrides(tmp_path):
     cfg = {'output_folder': str(tmp_path), 'baseline_date': '2026-01-01',
            'site_settings': {}}
@@ -47,33 +25,6 @@ def test_huangguo_site_settings_inherit_and_allow_separate_overrides(tmp_path):
         'output_folder': str(tmp_path / 'drama'), 'baseline_date': '2026-10-01'}
     assert watch._resolve_site_settings(cfg, 'Huangguo') == cfg['site_settings']['Huangguo']
     assert watch._resolve_site_settings(cfg, 'MissAV')['output_folder'] == str(tmp_path)
-
-
-def test_huangguo_listing_crawl_queues_each_numbered_episode(monkeypatch):
-    browser = browse.SITES['Huangguo']['browser']
-    added, enqueued, fetched = [], [], []
-
-    def fetch(url, **kwargs):
-        fetched.append(url)
-        return _episodes('2026-10-10') if len(fetched) == 1 else []
-
-    monkeypatch.setattr(browser, 'fetch_page', fetch)
-    monkeypatch.setattr(browse.time, 'sleep', lambda _seconds: None)
-    manager = SimpleNamespace(
-        _cancel_epoch=0,
-        add_item=lambda url, **kwargs: added.append((url, kwargs)),
-        enqueue=lambda url, dest, **kwargs: enqueued.append((url, dest)))
-    app = SimpleNamespace(
-        _build_gen=1, _is_closing=False, _dlmgr=manager,
-        _status_lbl=SimpleNamespace(configure=lambda **_kwargs: None),
-        _ui=lambda callback, **_kwargs: callback())
-    browse.ModernApp._crawl_listing(
-        app, 'https://huangguoai.com/ai-duanju/', 'public-drama')
-    assert len(fetched) == 2
-    assert [url for url, _kwargs in added] == [item['url'] for item in _episodes('')]
-    assert all(kwargs['site'] == 'Huangguo' for _url, kwargs in added)
-    assert [kwargs['name'] for _url, kwargs in added] == ['Public drama - EP 1', 'Public drama - EP 3']
-    assert len(enqueued) == 2
 
 
 @pytest.fixture

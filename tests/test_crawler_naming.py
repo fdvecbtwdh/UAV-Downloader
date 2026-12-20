@@ -15,7 +15,6 @@ def _stub(name, factory=None):
 
 
 _stub('cloudscraper')
-_stub('customtkinter')
 
 from Crypto.Cipher import AES
 from uav_downloader.sites.base import M3U8Crawler

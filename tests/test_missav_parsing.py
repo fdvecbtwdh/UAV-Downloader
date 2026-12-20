@@ -18,7 +18,6 @@ def _stub(name, factory=None):
 
 
 _stub('cloudscraper')
-_stub('customtkinter')
 
 from uav_downloader.sites.missav import SiteMissAV, MissAVBrowser, _unpack_js_eval, enrich_missav_title
 

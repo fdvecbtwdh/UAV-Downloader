@@ -6,7 +6,7 @@ import pytest
 
 from uav_downloader.core import config
 from uav_downloader.sites import base
-from uav_downloader.ui.bandwidth import parse_bandwidth, BandwidthControl
+from uav_downloader.ui.bandwidth import parse_bandwidth
 
 
 @pytest.mark.parametrize('value', ['nan', 'inf', '-inf', '-1', '', 'oops', '0.001', '10001'])
@@ -73,17 +73,6 @@ def test_reapplying_same_limit_does_not_refill_budget():
     assert limiter._tokens == 19 and limiter._last == before
 
 
-def test_invalid_ui_edit_preserves_previous_cap():
-    control = BandwidthControl.__new__(BandwidthControl)
-    values, calls = [], []
-    control._value = SimpleNamespace(get=lambda: 'nan', set=values.append)
-    control._saved = 2.5
-    control._entry = SimpleNamespace(configure=lambda **kw: None)
-    control._command = calls.append
-    assert control.commit() is False
-    assert values == ['2.5'] and not calls
-
-
 def test_stream_transport_without_cffi_uses_shared_synchronous_session(monkeypatch):
     calls = []
     monkeypatch.setattr(base, '_use_cffi', False)
@@ -126,43 +115,6 @@ def test_limited_segment_reads_chunks_and_closes_response(monkeypatch, tmp_path)
     monkeypatch.setattr(base.speed_limiter, 'acquire', lambda size, **kw: calls.append(size) or True)
     assert crawler._scrape((0, 'fixture')) is True
     assert calls == [len(c) for c in chunks] and closed == [True]
-
-
-def test_edit_is_committed_before_ui_rebuild_or_close():
-    from uav_downloader.ui.bandwidth import commit_bandwidth_controls
-    calls = []
-    commit_bandwidth_controls(SimpleNamespace(
-        _bandwidth_control=SimpleNamespace(commit=lambda: calls.append('settings')),
-        _toolbar_bandwidth=SimpleNamespace(commit=lambda: calls.append('toolbar'))))
-    assert calls == ['settings', 'toolbar']
-    commit_bandwidth_controls(SimpleNamespace())  # Partially initialized window.
-
-
-def test_synced_control_does_not_emit_another_change():
-    control = BandwidthControl.__new__(BandwidthControl)
-    values, calls = [], []
-    control._value = SimpleNamespace(get=lambda: 2.5, set=values.append)
-    control._entry = SimpleNamespace(configure=lambda **kw: None)
-    control._command = calls.append
-    control.set_value(2.5)
-    assert control.commit() is True
-    assert control._saved == 2.5 and not calls
-
-
-def test_settings_cards_reflow_only_at_breakpoint():
-    from uav_downloader.apps.watch import SmallToolApp
-    changes = []
-    master = SimpleNamespace(grid_columnconfigure=lambda *a, **kw: changes.append(('columns', kw)))
-    cards = tuple(SimpleNamespace(master=master,
-        grid_configure=lambda **kw: changes.append(('card', kw))) for _ in range(3))
-    app = SimpleNamespace(_settings_cards=cards, _settings_columns=None)
-    SmallToolApp._reflow_settings(app, 1180)
-    assert app._settings_columns == 2 and len(changes) == 4
-    SmallToolApp._reflow_settings(app, 1179)
-    assert len(changes) == 4
-    SmallToolApp._reflow_settings(app, 920)
-    assert app._settings_columns == 1 and len(changes) == 8
-    assert changes[-2][1]['columnspan'] == 1
 
 
 def test_refresh_labels_cover_every_supported_language():

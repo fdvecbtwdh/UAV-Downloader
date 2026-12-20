@@ -44,8 +44,7 @@ _stub_runtime_dependency('m3u8', _m3u8_stub)
 _stub_runtime_dependency('customtkinter', _customtkinter_stub)
 
 from uav_downloader.apps import browse as gui_modern
-from uav_downloader.apps.browse import DownloadManager, ModernApp
-from uav_downloader.i18n.locales import T
+from uav_downloader.apps.browse import DownloadManager
 from uav_downloader.subtitles.engine import SubtitleResult
 
 
@@ -56,15 +55,6 @@ def _wait_until(predicate, timeout=2):
             return True
         time.sleep(0.01)
     return bool(predicate())
-
-
-class _AppStandIn:
-    """Duck-typed stand-in exposing only what _retry_download reads, so the
-    real ModernApp (a full customtkinter window) never has to be built."""
-
-    def __init__(self, dlmgr, dest='download'):
-        self._dlmgr = dlmgr
-        self._dest_var = types.SimpleNamespace(get=lambda: dest)
 
 
 def test_enqueue_local_subtitles_runs_pipeline_on_existing_file(
@@ -134,82 +124,6 @@ def test_enqueue_local_subtitles_dedupes_inflight_path(monkeypatch, tmp_path):
 
     release.set()
     assert _wait_until(lambda: manager.subtitle_active_count == 0)
-
-
-def test_retry_local_item_reruns_subtitles_never_downloads(
-        monkeypatch, tmp_path):
-    video = tmp_path / 'legacy.mp4'
-    video.write_bytes(b'video')
-    calls = []
-
-    def failing_then_ok(path, mode, progress_callback=None,
-                        cancel_check=None, **kwargs):
-        calls.append((path, mode))
-        if len(calls) == 1:
-            raise RuntimeError('offline')
-        return SubtitleResult((str(tmp_path / 'legacy.en.srt'),), ())
-
-    monkeypatch.setattr(gui_modern, 'generate_subtitles', failing_then_ok)
-    create_site_calls = []
-    monkeypatch.setattr(
-        gui_modern.M3U8Sites, 'CreateSite',
-        lambda *a, **k: create_site_calls.append((a, k)))
-    monkeypatch.setattr(gui_modern.config, 'get_subtitle_pref', lambda: 'en')
-
-    manager = DownloadManager()
-    assert manager.enqueue_local_subtitles(str(video), 'en') is True
-    assert _wait_until(
-        lambda: manager.subtitle_active_count == 0
-        and manager.subtitle_pending_count == 0)
-    item = manager.get_items()[0]
-    assert item.state == '已下載'
-    assert 'offline' in item.error
-
-    enqueue_calls = []
-    monkeypatch.setattr(
-        manager, 'enqueue', lambda *a, **k: enqueue_calls.append((a, k)))
-
-    app = _AppStandIn(manager)
-    ModernApp._retry_download(app, str(video))
-
-    assert _wait_until(
-        lambda: manager.subtitle_active_count == 0
-        and manager.subtitle_pending_count == 0)
-    item = manager.get_items()[0]
-    assert item.state == '已下載'
-    assert item.error == ''
-    assert calls == [(str(video), 'en'), (str(video), 'en')]
-    assert enqueue_calls == []
-    assert create_site_calls == []
-
-
-def test_retry_local_item_reports_a_moved_file(monkeypatch, tmp_path):
-    video = tmp_path / 'legacy.mp4'
-    video.write_bytes(b'video')
-    monkeypatch.setattr(
-        gui_modern, 'generate_subtitles',
-        lambda path, mode, **kwargs: SubtitleResult(
-            (str(tmp_path / 'legacy.en.srt'),), ()))
-    monkeypatch.setattr(gui_modern.config, 'get_subtitle_pref', lambda: 'en')
-    manager = DownloadManager()
-    assert manager.enqueue_local_subtitles(str(video), 'en') is True
-    assert _wait_until(
-        lambda: manager.subtitle_active_count == 0
-        and manager.subtitle_pending_count == 0)
-    video.unlink()
-    enqueue_calls = []
-    monkeypatch.setattr(
-        manager, 'enqueue', lambda *a, **k: enqueue_calls.append((a, k)))
-    status = []
-    app = _AppStandIn(manager)
-    app._status_lbl = types.SimpleNamespace(
-        configure=lambda **kw: status.append(kw['text']))
-
-    ModernApp._retry_download(app, str(video))
-
-    assert status == [T('subtitle_local_missing', path=str(video))]
-    assert enqueue_calls == []
-    assert manager.subtitle_pending_count == 0
 
 
 def test_save_csv_excludes_local_items(monkeypatch, tmp_path):

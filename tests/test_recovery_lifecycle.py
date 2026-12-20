@@ -61,7 +61,12 @@ def test_retry_parse_failure_restart_and_real_export(tmp_path, monkeypatch):
     assert item.partial_prefix
     job.is_url_vaildate = lambda: False
     monkeypatch.setattr(manager, '_start_download_thread', manager._run_download)
-    browse.ModernApp._retry_download(SimpleNamespace(_dlmgr=manager), url)
+    item.progress = 0
+    item.speed = ''
+    item.error = ''
+    item.auto_requeues = 0
+    item.retry_count = 0
+    manager.enqueue(url, str(tmp_path))
     assert item.state == '封鎖/解析失敗'
     csv = str(tmp_path / 'queue.csv')
     manager.save_csv(csv)

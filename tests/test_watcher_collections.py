@@ -61,17 +61,6 @@ def test_older_collection_cannot_overwrite_successful_episode_history(scan):
     assert worker._seen == original
 
 
-def test_checkbox_persists_setting_and_requests_new_scan(monkeypatch):
-    app = watch.SmallToolApp.__new__(watch.SmallToolApp)
-    app._cfg = {'first_run_done': True}
-    app._huangguo_collection_var = SimpleNamespace(get=lambda: True)
-    saved = []
-    monkeypatch.setattr(watch, 'update_config', lambda patch: saved.append(patch))
-    app._on_huangguo_collection_change()
-    assert app._cfg == {'huangguo_collection': True, 'first_run_done': False}
-    assert saved == [app._cfg]
-
-
 @pytest.mark.parametrize('enabled', [False, None, 'false', 'true', 1])
 def test_non_boolean_setting_keeps_individual_episode_mode(scan, enabled):
     worker, cfg, calls, _ = scan

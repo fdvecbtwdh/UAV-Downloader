@@ -12,7 +12,6 @@ def _stub(name, factory=None):
 
 
 _stub('cloudscraper')
-_stub('customtkinter')
 
 from uav_downloader.sites import jabletv as jable_mod
 from uav_downloader.sites.jabletv import JableTVBrowser, SiteJableTV

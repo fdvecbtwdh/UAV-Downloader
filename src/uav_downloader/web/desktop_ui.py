@@ -212,6 +212,51 @@ HTML = r'''<!doctype html>
 <p id="proxyStatus" class="hint" role="status" aria-live="polite"></p>
 </div>
 <div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="clashHeading">Clash node test</h2>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="clashMode" data-i18n="clashModeLabel">Controller mode</label>
+<select id="clashMode"><option value="auto" data-i18n="clashModeAuto">Auto</option><option value="http" data-i18n="clashModeHttp">HTTP address</option><option value="pipe" data-i18n="clashModePipe">Named pipe</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="clashController" data-i18n="clashControllerLabel">Controller address</label>
+<input id="clashController" type="text" spellcheck="false" placeholder="127.0.0.1:9090" data-i18n-placeholder="clashControllerPlaceholder">
+</div>
+<div class="field">
+<label class="field-label" for="clashSecret" data-i18n="clashSecretLabel">Secret</label>
+<input id="clashSecret" type="password" spellcheck="false" autocomplete="off">
+</div>
+<div class="field">
+<label class="field-label" for="clashPipe" data-i18n="clashPipeLabel">Pipe name</label>
+<input id="clashPipe" type="text" spellcheck="false" placeholder="auto-detect" data-i18n-placeholder="clashPipePlaceholder">
+</div>
+<div class="field">
+<label class="field-label" for="clashGroup" data-i18n="clashGroupLabel">Proxy group</label>
+<select id="clashGroup"><option value="" data-i18n="clashGroupAuto">Auto (active group)</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="clashTimeout" data-i18n="clashTimeoutLabel">Delay timeout (ms)</label>
+<input id="clashTimeout" type="number" min="500" max="30000" step="100">
+</div>
+<div class="field">
+<label class="field-label" for="clashConcurrency" data-i18n="clashConcurrencyLabel">Test concurrency</label>
+<input id="clashConcurrency" type="number" min="1" max="32" step="1">
+</div>
+<div class="field">
+<label class="field-label" for="clashAuto" data-i18n="clashAutoLabel">Auto test interval (min)</label>
+<input id="clashAuto" type="number" min="0" max="1440" step="1">
+</div>
+</div>
+<div class="inline-row">
+<button type="button" id="clashSave" data-i18n="clashSave">Save Clash settings</button>
+<button type="button" id="clashRefresh" data-i18n="clashRefresh">Refresh groups</button>
+<button type="button" id="clashTest" data-i18n="clashTest">Test all nodes × sites</button>
+</div>
+<p id="clashStatus" class="status-line" role="status" aria-live="polite"></p>
+<p id="clashProgress" class="counts-line"></p>
+<div id="clashResults" class="clash-results" role="region" aria-label="Node availability" data-i18n-aria-label="clashResultsLabel"></div>
+</div>
+<div class="panel settings-panel">
 <h2 class="panel-title" data-i18n="cfHeading">Cloudflare override</h2>
 <div class="settings-grid">
 <div class="field">
@@ -323,6 +368,14 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .status-hint-text{display:block;margin-top:3px;font-size:.82rem;color:var(--muted);line-height:1.4}
 .dl-error-hint{margin:0;font-size:.78rem;color:var(--muted);line-height:1.4}
 .speed-hint{margin:0;font-size:.8rem;color:var(--muted)}
+.clash-results{max-height:460px;overflow:auto}
+.clash-results:empty{display:none}
+.clash-table{border-collapse:collapse;width:100%;font-size:.8rem}
+.clash-table th,.clash-table td{border:1px solid var(--border);padding:4px 8px;text-align:left;white-space:nowrap}
+.clash-table th{position:sticky;top:0;background:var(--strip-bg);color:var(--muted);font-weight:600}
+.clash-node{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.clash-ok{color:var(--ok)}
+.clash-fail{color:var(--danger)}
 .hint{font-size:.82rem;color:var(--muted);margin:0}
 .empty-hint{color:var(--muted);text-align:center;padding:28px 12px;border:1px dashed var(--border-strong);border-radius:var(--radius);margin:0}
 .video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
@@ -499,7 +552,19 @@ const I18N = {
     "libraryCoversSummary": "Covers updated: {downloaded} downloaded, {failed} failed",
     "libraryNoMatch": "No videos match the search.", "libraryPlay": "Play",
     "libraryShowing": "Showing {shown} of {total}",
-    "lowTrafficMode": "Low-traffic mode", "watch": "▶ Watch"
+    "lowTrafficMode": "Low-traffic mode", "watch": "▶ Watch",
+    "clashHeading": "Clash node test", "clashModeLabel": "Controller mode", "clashModeAuto": "Auto",
+    "clashModeHttp": "HTTP address", "clashModePipe": "Named pipe", "clashControllerLabel": "Controller address",
+    "clashControllerPlaceholder": "127.0.0.1:9090", "clashSecretLabel": "Secret", "clashPipeLabel": "Pipe name",
+    "clashPipePlaceholder": "auto-detect", "clashGroupLabel": "Proxy group", "clashGroupAuto": "Auto (active group)",
+    "clashTimeoutLabel": "Delay timeout (ms)", "clashConcurrencyLabel": "Test concurrency",
+    "clashAutoLabel": "Auto test interval (min, 0 = off)", "clashSave": "Save Clash settings",
+    "clashRefresh": "Refresh groups", "clashTest": "Test all nodes × sites", "clashNode": "Node",
+    "clashConnected": "Clash controller: {transport} · {endpoint} ({version}) · group {group} ({count} nodes)",
+    "clashUnavailable": "Cannot reach the Clash controller. Make sure Clash is running and check the controller settings.",
+    "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {failed} unavailable ({total} checks)",
+    "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashSaved": "Clash settings saved",
+    "clashResultsLabel": "Node availability results"
   },
   "zh": {
     "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabSettings": "设置", "tabsLabel": "分区",
@@ -561,7 +626,19 @@ const I18N = {
     "libraryCoversSummary": "封面补全完成：下载 {downloaded} 张，失败 {failed} 张",
     "libraryNoMatch": "没有符合条件的视频。", "libraryPlay": "播放",
     "libraryShowing": "显示 {shown} / 共 {total}",
-    "lowTrafficMode": "低流量模式", "watch": "▶ 观看"
+    "lowTrafficMode": "低流量模式", "watch": "▶ 观看",
+    "clashHeading": "Clash 节点测试", "clashModeLabel": "控制器方式", "clashModeAuto": "自动",
+    "clashModeHttp": "HTTP 地址", "clashModePipe": "命名管道", "clashControllerLabel": "控制器地址",
+    "clashControllerPlaceholder": "127.0.0.1:9090", "clashSecretLabel": "密钥（Secret）", "clashPipeLabel": "管道名",
+    "clashPipePlaceholder": "留空自动发现", "clashGroupLabel": "代理分组", "clashGroupAuto": "自动（当前生效分组）",
+    "clashTimeoutLabel": "延迟超时（毫秒）", "clashConcurrencyLabel": "测试并发数",
+    "clashAutoLabel": "自动测试间隔（分钟，0 关闭）", "clashSave": "保存 Clash 设置",
+    "clashRefresh": "刷新分组", "clashTest": "测试全部节点 × 站点", "clashNode": "节点",
+    "clashConnected": "Clash 控制接口：{transport} · {endpoint}（{version}）· 分组 {group}（{count} 个节点）",
+    "clashUnavailable": "无法连接 Clash 控制接口，请确认 Clash 正在运行并检查控制器设置。",
+    "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{failed} 个不可用（共 {total} 项）",
+    "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashSaved": "Clash 设置已保存",
+    "clashResultsLabel": "节点可用性结果"
   }
 };
 
@@ -656,6 +733,11 @@ const state = {
   libGen: 0,
   libSearchTimer: null,
   categoryCache: new Map(),
+  clashInfo: null,
+  clashJob: null,
+  clashBusy: false,
+  clashPollTimer: null,
+  clashAutoTimer: null,
   uiModeBusy: false
 };
 
@@ -1240,6 +1322,9 @@ function updateDynamicI18n() {
   renderSpeedTest();
   renderProxyStatus();
   renderCfStatus();
+  syncClashGroupSelect();
+  renderClashStatus();
+  renderClashResults();
   for (const card of state.cardByUrl.values()) {
     card.selectBtn.textContent = t(state.selected.has(card.video.url) ? "selected" : "select");
     card.previewBtn.textContent = previewLabel();
@@ -2183,6 +2268,210 @@ function applyCfHosts(data) {
   renderCfStatus();
 }
 
+function syncClashGroupSelect() {
+  const select = $("clashGroup");
+  if (!select) return;
+  const prefs = state.prefs || {};
+  const wanted = typeof prefs.clash_group === "string" ? prefs.clash_group : "";
+  const info = state.clashInfo;
+  const groups = info && Array.isArray(info.groups) ? info.groups : [];
+  const frag = document.createDocumentFragment();
+  const auto = el("option", "", t("clashGroupAuto"));
+  auto.value = "";
+  frag.append(auto);
+  const names = [];
+  for (const group of groups) {
+    if (!group || typeof group.name !== "string" || !group.name) continue;
+    const option = el("option", "", group.name + " (" + (Number(group.count) || 0) + ")");
+    option.value = group.name;
+    frag.append(option);
+    names.push(group.name);
+  }
+  select.replaceChildren(frag);
+  select.value = wanted && names.includes(wanted) ? wanted : "";
+}
+
+function syncClashInputs() {
+  if (!$("clashMode")) return;
+  const prefs = state.prefs || {};
+  const mode = typeof prefs.clash_mode === "string" && ["auto", "http", "pipe"].includes(prefs.clash_mode) ? prefs.clash_mode : "auto";
+  $("clashMode").value = mode;
+  $("clashController").value = typeof prefs.clash_controller === "string" ? prefs.clash_controller : "";
+  $("clashSecret").value = typeof prefs.clash_secret === "string" ? prefs.clash_secret : "";
+  $("clashPipe").value = typeof prefs.clash_pipe === "string" ? prefs.clash_pipe : "";
+  $("clashTimeout").value = String(Number(prefs.clash_timeout_ms) || 5000);
+  $("clashConcurrency").value = String(Number(prefs.clash_concurrency) || 12);
+  $("clashAuto").value = String(Number(prefs.clash_auto_minutes) || 0);
+  syncClashGroupSelect();
+}
+
+function renderClashStatus() {
+  const node = $("clashStatus");
+  if (!node) return;
+  const info = state.clashInfo;
+  if (!info) { renderStatus(node, null); return; }
+  if (info.available) {
+    renderStatus(node, {raw: t("clashConnected", {
+      transport: typeof info.transport === "string" ? info.transport : "",
+      endpoint: typeof info.endpoint === "string" ? info.endpoint : "",
+      version: typeof info.version === "string" ? info.version : "",
+      group: typeof info.group === "string" ? info.group : "",
+      count: Array.isArray(info.nodes) ? info.nodes.length : 0
+    })});
+  } else {
+    const detail = typeof info.error === "string" && info.error ? " · " + info.error : "";
+    renderStatus(node, {raw: t("clashUnavailable") + detail});
+  }
+}
+
+function renderClashResults() {
+  const container = $("clashResults");
+  const progress = $("clashProgress");
+  if (!container || !progress) return;
+  const job = state.clashJob;
+  if (!job || typeof job !== "object") {
+    container.replaceChildren();
+    setText(progress, "");
+    return;
+  }
+  const sites = Array.isArray(job.sites) ? job.sites.filter(site => site && typeof site.key === "string" && site.key) : [];
+  const nodes = Array.isArray(job.nodes) ? job.nodes.filter(node => typeof node === "string" && node) : [];
+  const results = job.results && typeof job.results === "object" ? job.results : {};
+  let ok = 0;
+  let failed = 0;
+  for (const node of nodes) {
+    const cells = results[node] && typeof results[node] === "object" ? results[node] : {};
+    for (const site of sites) {
+      const cell = cells[site.key];
+      if (!cell || typeof cell !== "object") continue;
+      if (cell.ok === true) ok++;
+      else failed++;
+    }
+  }
+  if (job.state === "running") setText(progress, t("clashProgress", {done: Number(job.done) || 0, total: Number(job.total) || 0}));
+  else if (job.state === "error") setText(progress, t("clashFailed", {error: typeof job.error === "string" ? job.error : ""}));
+  else if (job.state === "done") setText(progress, t("clashDone", {ok, failed, total: Number(job.total) || (ok + failed)}));
+  else setText(progress, "");
+  if (!sites.length || !nodes.length) {
+    container.replaceChildren();
+    return;
+  }
+  const table = el("table", "clash-table");
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  headRow.append(el("th", "clash-node", t("clashNode")));
+  for (const site of sites) headRow.append(el("th", "", site.key));
+  thead.append(headRow);
+  const tbody = document.createElement("tbody");
+  for (const node of nodes) {
+    const row = document.createElement("tr");
+    const nameCell = el("td", "clash-node", node);
+    nameCell.title = node;
+    row.append(nameCell);
+    const cells = results[node] && typeof results[node] === "object" ? results[node] : {};
+    for (const site of sites) {
+      const cell = cells[site.key];
+      let text = "";
+      let cls = "";
+      if (cell && typeof cell === "object") {
+        if (cell.ok === true) { text = Math.round(Number(cell.delay_ms) || 0) + " ms"; cls = "clash-ok"; }
+        else { text = t("clashFailCell"); cls = "clash-fail"; }
+      }
+      const td = el("td", cls, text);
+      if (cell && cell.ok !== true && typeof cell.error === "string" && cell.error) td.title = cell.error;
+      row.append(td);
+    }
+    tbody.append(row);
+  }
+  table.append(thead, tbody);
+  container.replaceChildren(table);
+}
+
+async function loadClashStatus() {
+  if (!state.token || state.authStopped) return;
+  try {
+    const data = await api("/api/clash/status", {});
+    state.clashInfo = data.info && typeof data.info === "object" ? data.info : null;
+    if (data.job && typeof data.job === "object") state.clashJob = data.job;
+    syncClashGroupSelect();
+    renderClashStatus();
+    renderClashResults();
+    if (state.clashJob && state.clashJob.state === "running") scheduleClashPoll();
+  } catch (error) {
+    if (error.auth) return;
+    state.clashInfo = {available: false, error: error.message, groups: [], nodes: [], sites: []};
+    syncClashGroupSelect();
+    renderClashStatus();
+  }
+}
+
+function scheduleClashPoll() {
+  if (state.clashPollTimer !== null) return;
+  state.clashPollTimer = setTimeout(async () => {
+    state.clashPollTimer = null;
+    await loadClashStatus();
+    if (state.clashJob && state.clashJob.state === "running") scheduleClashPoll();
+  }, 1000);
+}
+
+async function runClashTest() {
+  if (state.clashBusy) return;
+  state.clashBusy = true;
+  const button = $("clashTest");
+  if (button) button.disabled = true;
+  try {
+    const data = await api("/api/clash/test", {});
+    if (data.info && typeof data.info === "object") state.clashInfo = data.info;
+    if (data.job && typeof data.job === "object") state.clashJob = data.job;
+    syncClashGroupSelect();
+    renderClashStatus();
+    renderClashResults();
+    if (state.clashJob && state.clashJob.state === "running") scheduleClashPoll();
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  } finally {
+    state.clashBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function saveClashPrefs() {
+  const body = {
+    clash_mode: $("clashMode").value,
+    clash_controller: $("clashController").value.trim(),
+    clash_secret: $("clashSecret").value.trim(),
+    clash_pipe: $("clashPipe").value.trim(),
+    clash_group: $("clashGroup").value,
+    clash_timeout_ms: Number($("clashTimeout").value),
+    clash_concurrency: Number($("clashConcurrency").value),
+    clash_auto_minutes: Number($("clashAuto").value)
+  };
+  try {
+    const data = await api("/api/prefs", body);
+    if (data.prefs && typeof data.prefs === "object") state.prefs = data.prefs;
+    syncPrefInputs();
+    applyTheme();
+    applyUiMode();
+    scheduleClashAuto();
+    setSettingsStatus({key: "clashSaved"});
+    await loadClashStatus();
+  } catch (error) {
+    if (!error.auth) setSettingsStatus({raw: error.message});
+  }
+}
+
+function scheduleClashAuto() {
+  if (state.clashAutoTimer !== null) { clearInterval(state.clashAutoTimer); state.clashAutoTimer = null; }
+  const minutes = Number(state.prefs && state.prefs.clash_auto_minutes) || 0;
+  if (!(minutes > 0)) return;
+  const interval = Math.min(1440, Math.max(1, Math.round(minutes))) * 60000;
+  state.clashAutoTimer = setInterval(() => {
+    if (!state.token || state.authStopped) return;
+    if (state.clashJob && state.clashJob.state === "running") return;
+    runClashTest();
+  }, interval);
+}
+
 function syncPrefInputsField(key) {
   const prefs = state.prefs || {};
   if (key === "dest" && typeof prefs.dest === "string") {
@@ -2230,6 +2519,7 @@ function syncPrefInputsField(key) {
 
 function syncPrefInputs() {
   for (const key of PREF_FIELD_KEYS) syncPrefInputsField(key);
+  syncClashInputs();
   renderProxyStatus();
   renderCfStatus();
 }
@@ -2417,6 +2707,7 @@ function switchTab(name) {
   if (name === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
   if (name === "library" && state.token && !state.authStopped && !state.libraryBusy) loadLibrary();
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
+  if (name === "settings" && state.token && !state.authStopped) loadClashStatus();
 }
 
 function bindEvents() {
@@ -2492,6 +2783,9 @@ function bindEvents() {
     if (document.hidden) { clearPollTimer(); return; }
     if (state.tab === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
   });
+  $("clashSave").addEventListener("click", saveClashPrefs);
+  $("clashRefresh").addEventListener("click", () => { loadClashStatus(); });
+  $("clashTest").addEventListener("click", runClashTest);
   $("saveProxy").addEventListener("click", saveProxyAction);
   $("useSystemProxy").addEventListener("click", useSystemProxyAction);
   $("clearProxy").addEventListener("click", clearProxyAction);
@@ -2525,6 +2819,7 @@ async function boot() {
     applyUiMode();
     buildSiteButtons();
     syncPrefInputs();
+    scheduleClashAuto();
     setupDesktopBridge();
     applyDownloads(data.downloads);
     if (state.initialUrl) {

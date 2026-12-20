@@ -203,6 +203,152 @@ def set_ui_mode(value):
     return mode
 
 
+VALID_CLASH_MODES = {'auto', 'http', 'pipe'}
+DEFAULT_CLASH_CONTROLLER = '127.0.0.1:9090'
+MAX_CLASH_TEXT_LENGTH = 300
+DEFAULT_CLASH_TIMEOUT_MS = 5000
+MIN_CLASH_TIMEOUT_MS = 500
+MAX_CLASH_TIMEOUT_MS = 30000
+DEFAULT_CLASH_CONCURRENCY = 12
+MIN_CLASH_CONCURRENCY = 1
+MAX_CLASH_CONCURRENCY = 32
+DEFAULT_CLASH_AUTO_MINUTES = 0
+MAX_CLASH_AUTO_MINUTES = 1440
+
+
+def _store_pref(key, value):
+    try:
+        with _prefs_lock:
+            prefs = _load_prefs()
+            prefs[key] = value
+            _save_prefs(prefs)
+    except Exception:
+        pass
+    return value
+
+
+def _clash_str(key, default):
+    value = _load_prefs().get(key)
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:MAX_CLASH_TEXT_LENGTH]
+    return default
+
+
+def _clash_int(key, default, minimum, maximum):
+    value = _load_prefs().get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    if not minimum <= value <= maximum:
+        return default
+    return value
+
+
+def get_clash_mode():
+    value = _load_prefs().get('clash_mode')
+    if isinstance(value, str) and value.strip().lower() in VALID_CLASH_MODES:
+        return value.strip().lower()
+    return 'auto'
+
+
+def set_clash_mode(value):
+    mode = str(value or '').strip().lower()
+    if mode not in VALID_CLASH_MODES:
+        mode = 'auto'
+    return _store_pref('clash_mode', mode)
+
+
+def get_clash_controller():
+    return _clash_str('clash_controller', DEFAULT_CLASH_CONTROLLER)
+
+
+def set_clash_controller(value):
+    value = str(value or '').strip()[:MAX_CLASH_TEXT_LENGTH]
+    if not value:
+        value = DEFAULT_CLASH_CONTROLLER
+    return _store_pref('clash_controller', value)
+
+
+def get_clash_secret():
+    value = _load_prefs().get('clash_secret')
+    if isinstance(value, str):
+        return value.strip()[:MAX_CLASH_TEXT_LENGTH]
+    return ''
+
+
+def set_clash_secret(value):
+    return _store_pref('clash_secret', str(value or '').strip()[:MAX_CLASH_TEXT_LENGTH])
+
+
+def get_clash_pipe():
+    value = _load_prefs().get('clash_pipe')
+    if isinstance(value, str):
+        return value.strip()[:MAX_CLASH_TEXT_LENGTH]
+    return ''
+
+
+def set_clash_pipe(value):
+    return _store_pref('clash_pipe', str(value or '').strip()[:MAX_CLASH_TEXT_LENGTH])
+
+
+def get_clash_group():
+    value = _load_prefs().get('clash_group')
+    if isinstance(value, str):
+        return value.strip()[:MAX_CLASH_TEXT_LENGTH]
+    return ''
+
+
+def set_clash_group(value):
+    return _store_pref('clash_group', str(value or '').strip()[:MAX_CLASH_TEXT_LENGTH])
+
+
+def get_clash_timeout_ms():
+    return _clash_int(
+        'clash_timeout_ms', DEFAULT_CLASH_TIMEOUT_MS,
+        MIN_CLASH_TIMEOUT_MS, MAX_CLASH_TIMEOUT_MS)
+
+
+def set_clash_timeout_ms(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = DEFAULT_CLASH_TIMEOUT_MS
+    if isinstance(value, bool) or not MIN_CLASH_TIMEOUT_MS <= number <= MAX_CLASH_TIMEOUT_MS:
+        number = DEFAULT_CLASH_TIMEOUT_MS
+    return _store_pref('clash_timeout_ms', number)
+
+
+def get_clash_concurrency():
+    return _clash_int(
+        'clash_concurrency', DEFAULT_CLASH_CONCURRENCY,
+        MIN_CLASH_CONCURRENCY, MAX_CLASH_CONCURRENCY)
+
+
+def set_clash_concurrency(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = DEFAULT_CLASH_CONCURRENCY
+    if isinstance(value, bool) or not MIN_CLASH_CONCURRENCY <= number <= MAX_CLASH_CONCURRENCY:
+        number = DEFAULT_CLASH_CONCURRENCY
+    return _store_pref('clash_concurrency', number)
+
+
+def get_clash_auto_minutes():
+    return _clash_int(
+        'clash_auto_minutes', DEFAULT_CLASH_AUTO_MINUTES,
+        0, MAX_CLASH_AUTO_MINUTES)
+
+
+def set_clash_auto_minutes(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = DEFAULT_CLASH_AUTO_MINUTES
+    if isinstance(value, bool) or not 0 <= number <= MAX_CLASH_AUTO_MINUTES:
+        number = DEFAULT_CLASH_AUTO_MINUTES
+    return _store_pref('clash_auto_minutes', number)
+
+
 def get_resolution_pref():
     pref = _load_prefs().get('resolution')
     if isinstance(pref, str):

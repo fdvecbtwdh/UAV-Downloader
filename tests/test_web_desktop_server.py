@@ -40,6 +40,9 @@ PREF_KEYS = {
     'speed_limit_mbps', 'auto_retry_count', 'minimum_free_gb',
     'notify_on_complete', 'proxy_url', 'proxy_mode',
     'system_proxy_status', 'system_proxy_url',
+    'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
+    'clash_group', 'clash_timeout_ms', 'clash_concurrency',
+    'clash_auto_minutes',
 }
 
 
@@ -65,6 +68,14 @@ def expected_prefs(dest, **overrides):
         'proxy_mode': 'direct',
         'system_proxy_status': '',
         'system_proxy_url': '',
+        'clash_mode': 'auto',
+        'clash_controller': '127.0.0.1:9090',
+        'clash_secret': '',
+        'clash_pipe': '',
+        'clash_group': '',
+        'clash_timeout_ms': 5000,
+        'clash_concurrency': 12,
+        'clash_auto_minutes': 0,
     }
     prefs.update(overrides)
     return prefs
@@ -75,10 +86,13 @@ def assert_pref_types(prefs):
     for key in (
             'dest', 'resolution', 'filename_template', 'theme', 'ui_mode', 'subtitle',
             'recognition_quality', 'filename_mode', 'proxy_url', 'proxy_mode',
-            'system_proxy_status', 'system_proxy_url'):
+            'system_proxy_status', 'system_proxy_url',
+            'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
+            'clash_group'):
         assert isinstance(prefs[key], str), (key, prefs[key])
     for key in ('max_workers', 'concurrency', 'fast_connections',
-                'auto_retry_count'):
+                'auto_retry_count', 'clash_timeout_ms',
+                'clash_concurrency', 'clash_auto_minutes'):
         assert isinstance(prefs[key], int) and not isinstance(prefs[key], bool)
     for key in ('speed_limit_mbps', 'minimum_free_gb'):
         assert isinstance(prefs[key], float)
@@ -111,6 +125,14 @@ def isolate_prefs(monkeypatch, tmp_path):
         'proxy_mode': 'direct',
         'system_proxy_url': '',
         'system_proxy_status': 'disabled',
+        'clash_mode': 'auto',
+        'clash_controller': '127.0.0.1:9090',
+        'clash_secret': '',
+        'clash_pipe': '',
+        'clash_group': '',
+        'clash_timeout_ms': 5000,
+        'clash_concurrency': 12,
+        'clash_auto_minutes': 0,
         'cf_overrides': {},
         'download_schedule': '',
     }
@@ -284,6 +306,73 @@ def isolate_prefs(monkeypatch, tmp_path):
         calls.append(('refresh_system_proxy',))
         return state['system_proxy_url'], state['system_proxy_status']
 
+    def get_clash_mode():
+        return state['clash_mode']
+
+    def set_clash_mode(value):
+        calls.append(('clash_mode', value))
+        mode = str(value or '').strip().lower()
+        if mode not in config.VALID_CLASH_MODES:
+            mode = 'auto'
+        state['clash_mode'] = mode
+        return mode
+
+    def get_clash_controller():
+        return state['clash_controller']
+
+    def set_clash_controller(value):
+        calls.append(('clash_controller', value))
+        state['clash_controller'] = value
+        return value
+
+    def get_clash_secret():
+        return state['clash_secret']
+
+    def set_clash_secret(value):
+        calls.append(('clash_secret', value))
+        state['clash_secret'] = value
+        return value
+
+    def get_clash_pipe():
+        return state['clash_pipe']
+
+    def set_clash_pipe(value):
+        calls.append(('clash_pipe', value))
+        state['clash_pipe'] = value
+        return value
+
+    def get_clash_group():
+        return state['clash_group']
+
+    def set_clash_group(value):
+        calls.append(('clash_group', value))
+        state['clash_group'] = value
+        return value
+
+    def get_clash_timeout_ms():
+        return state['clash_timeout_ms']
+
+    def set_clash_timeout_ms(value):
+        calls.append(('clash_timeout_ms', value))
+        state['clash_timeout_ms'] = int(value)
+        return int(value)
+
+    def get_clash_concurrency():
+        return state['clash_concurrency']
+
+    def set_clash_concurrency(value):
+        calls.append(('clash_concurrency', value))
+        state['clash_concurrency'] = int(value)
+        return int(value)
+
+    def get_clash_auto_minutes():
+        return state['clash_auto_minutes']
+
+    def set_clash_auto_minutes(value):
+        calls.append(('clash_auto_minutes', value))
+        state['clash_auto_minutes'] = int(value)
+        return int(value)
+
     def _norm_cf_host(host):
         h = str(host or '').strip().lower().rstrip('.')
         if ':' in h:
@@ -357,6 +446,22 @@ def isolate_prefs(monkeypatch, tmp_path):
     monkeypatch.setattr(config, 'set_proxy_url', set_proxy_url)
     monkeypatch.setattr(config, 'get_proxy_mode', get_proxy_mode)
     monkeypatch.setattr(config, 'set_proxy_mode', set_proxy_mode)
+    monkeypatch.setattr(config, 'get_clash_mode', get_clash_mode)
+    monkeypatch.setattr(config, 'set_clash_mode', set_clash_mode)
+    monkeypatch.setattr(config, 'get_clash_controller', get_clash_controller)
+    monkeypatch.setattr(config, 'set_clash_controller', set_clash_controller)
+    monkeypatch.setattr(config, 'get_clash_secret', get_clash_secret)
+    monkeypatch.setattr(config, 'set_clash_secret', set_clash_secret)
+    monkeypatch.setattr(config, 'get_clash_pipe', get_clash_pipe)
+    monkeypatch.setattr(config, 'set_clash_pipe', set_clash_pipe)
+    monkeypatch.setattr(config, 'get_clash_group', get_clash_group)
+    monkeypatch.setattr(config, 'set_clash_group', set_clash_group)
+    monkeypatch.setattr(config, 'get_clash_timeout_ms', get_clash_timeout_ms)
+    monkeypatch.setattr(config, 'set_clash_timeout_ms', set_clash_timeout_ms)
+    monkeypatch.setattr(config, 'get_clash_concurrency', get_clash_concurrency)
+    monkeypatch.setattr(config, 'set_clash_concurrency', set_clash_concurrency)
+    monkeypatch.setattr(config, 'get_clash_auto_minutes', get_clash_auto_minutes)
+    monkeypatch.setattr(config, 'set_clash_auto_minutes', set_clash_auto_minutes)
     monkeypatch.setattr(config, 'refresh_system_proxy', refresh_system_proxy)
     monkeypatch.setattr(config, 'cf_override_hosts', cf_override_hosts)
     monkeypatch.setattr(config, 'get_cf_override', get_cf_override)
@@ -2527,3 +2632,163 @@ def test_ui_mode_pref_default_video_and_lite_round_trip(
     for bad in ('bogus', '', 1, None, True, ['lite']):
         assert http_request(base, '/api/prefs', {'ui_mode': bad})[0] == 400
     assert isolate_prefs.state['ui_mode'] == 'video'
+
+
+# ── Clash controller integration ───────────────────────────────────────────
+def test_clash_prefs_validation_and_round_trip(
+        service_factory, server_factory, isolate_prefs):
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+    calls = isolate_prefs.calls
+    status, _headers, body = http_request(base, '/api/prefs', {
+        'clash_mode': 'pipe',
+        'clash_controller': '127.0.0.1:9090',
+        'clash_secret': 's3cret',
+        'clash_pipe': 'MihomoParty/mihomo-admin-test-1',
+        'clash_group': '🚀 节点选择',
+        'clash_timeout_ms': 8000,
+        'clash_concurrency': 6,
+        'clash_auto_minutes': 30,
+    })
+    assert status == 200
+    prefs = json_payload(body)['prefs']
+    assert prefs['clash_mode'] == 'pipe'
+    assert prefs['clash_controller'] == '127.0.0.1:9090'
+    assert prefs['clash_secret'] == 's3cret'
+    assert prefs['clash_pipe'] == 'MihomoParty/mihomo-admin-test-1'
+    assert prefs['clash_group'] == '🚀 节点选择'
+    assert prefs['clash_timeout_ms'] == 8000
+    assert prefs['clash_concurrency'] == 6
+    assert prefs['clash_auto_minutes'] == 30
+    assert ('clash_mode', 'pipe') in calls
+    assert ('clash_timeout_ms', 8000) in calls
+    assert isolate_prefs.state['clash_timeout_ms'] == 8000
+
+    for key, bad in (
+            ('clash_mode', 'bogus'), ('clash_mode', 1),
+            ('clash_controller', 5), ('clash_controller', 'a\x01b'),
+            ('clash_controller', 'x' * 301),
+            ('clash_secret', 7), ('clash_secret', 'a\nb'),
+            ('clash_pipe', 7), ('clash_group', 7),
+            ('clash_timeout_ms', 100), ('clash_timeout_ms', 30001),
+            ('clash_timeout_ms', True), ('clash_timeout_ms', '5000'),
+            ('clash_concurrency', 0), ('clash_concurrency', 33),
+            ('clash_concurrency', False),
+            ('clash_auto_minutes', -1), ('clash_auto_minutes', 1441),
+            ('clash_auto_minutes', '30')):
+        assert http_request(base, '/api/prefs', {key: bad})[0] == 400, (key, bad)
+    assert isolate_prefs.state['clash_timeout_ms'] == 8000
+
+
+class FakeClashTransport:
+    kind = 'pipe'
+    endpoint = '\\\\.\\pipe\\MihomoParty\\mihomo-admin-test'
+
+
+class FakeClashClient:
+    instances = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.transport = FakeClashTransport()
+        FakeClashClient.instances.append(self)
+
+    def version(self):
+        return {'version': 'v1.19.34'}
+
+    def proxies(self):
+        return {
+            'GLOBAL': {'type': 'Selector', 'now': 'DIRECT', 'all': ['DIRECT']},
+            '♻️ 自动选择': {'type': 'URLTest', 'now': 'Node A', 'all': ['Node A', 'Node B']},
+            '🚀 节点选择': {
+                'type': 'Selector', 'now': 'Node A',
+                'all': ['♻️ 自动选择', 'Node A', 'Node B', 'DIRECT'],
+            },
+            'Node A': {'type': 'Vless'},
+            'Node B': {'type': 'Tuic'},
+            'DIRECT': {'type': 'Direct'},
+        }
+
+    def rules(self):
+        return [
+            {'proxy': '🚀 节点选择'},
+            {'proxy': '🚀 节点选择'},
+            {'proxy': 'DIRECT'},
+        ]
+
+    def get_json(self, path):
+        if '/group/' in path and '/delay' in path:
+            if 'jable' in path:
+                return {'Node A': 123}
+            raise desktop_service.clash_module.ClashError('Timeout', status=504)
+        raise desktop_service.clash_module.ClashError('unexpected ' + path)
+
+
+def test_clash_status_and_test_routes(
+        service_factory, server_factory, monkeypatch):
+    FakeClashClient.instances = []
+    monkeypatch.setattr(
+        desktop_service.clash_module, 'ClashClient', FakeClashClient)
+    base, _srv, svc, _mgr = start_api(service_factory, server_factory)
+
+    status, _headers, body = http_request(base, '/api/clash/status', {})
+    assert status == 200
+    data = json_payload(body)
+    assert data['job'] is None
+    info = data['info']
+    assert info['available'] is True
+    assert info['transport'] == 'pipe'
+    assert info['version'] == 'v1.19.34'
+    assert info['group'] == '🚀 节点选择'
+    assert info['nodes'] == ['Node A', 'Node B']
+    assert [site['key'] for site in info['sites']] == [
+        'JableTV', 'MissAV', 'SupJav', 'Hanime1', 'Huangguo']
+    assert {g['name'] for g in info['groups']} >= {'🚀 节点选择'}
+    assert http_request(base, '/api/clash/status', {}, auth=False)[0] == 401
+    assert http_request(base, '/api/clash/status', {'extra': 1})[0] == 400
+
+    status, _headers, body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    assert {'info', 'job'} == set(json_payload(body))
+    assert http_request(base, '/api/clash/test', {'extra': 1})[0] == 400
+
+    job = None
+    for _ in range(100):
+        status, _headers, body = http_request(base, '/api/clash/status', {})
+        job = json_payload(body)['job']
+        if job and job['state'] != 'running':
+            break
+        time.sleep(0.05)
+    assert job is not None
+    assert job['state'] == 'done', job
+    assert job['group'] == '🚀 节点选择'
+    assert job['nodes'] == ['Node A', 'Node B']
+    assert job['total'] == 10 and job['done'] == 10
+    cell = job['results']['Node A']['JableTV']
+    assert cell == {'ok': True, 'delay_ms': 123, 'error': ''}
+    failed = job['results']['Node B']['JableTV']
+    assert failed['ok'] is False and failed['delay_ms'] is None
+    timeout_cell = job['results']['Node A']['MissAV']
+    assert timeout_cell['ok'] is False and timeout_cell['error'] == 'Timeout'
+
+
+def test_clash_status_reports_unavailable_controller(
+        service_factory, server_factory, monkeypatch):
+    class BrokenClient:
+        def __init__(self, **kwargs):
+            raise desktop_service.clash_module.ClashError(
+                'Clash controller pipe unavailable: OSError')
+
+    monkeypatch.setattr(
+        desktop_service.clash_module, 'ClashClient', BrokenClient)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+    status, _headers, body = http_request(base, '/api/clash/status', {})
+    assert status == 200
+    data = json_payload(body)
+    assert data['job'] is None
+    assert data['info']['available'] is False
+    assert 'pipe unavailable' in data['info']['error']
+    # Starting a test against an unavailable controller is a no-op.
+    status, _headers, body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    data = json_payload(body)
+    assert data['job'] is None and data['info']['available'] is False

@@ -27,6 +27,9 @@ _PREF_KEYS = frozenset({
     'theme', 'ui_mode', 'subtitle', 'recognition_quality', 'filename_mode',
     'filename_template', 'speed_limit_mbps', 'auto_retry_count',
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
+    'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
+    'clash_group', 'clash_timeout_ms', 'clash_concurrency',
+    'clash_auto_minutes',
 })
 
 
@@ -113,6 +116,10 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
         '/api/library/open': (
             {'name'}, {'name'}, 0,
             lambda data: service.open_library_video(data['name'])),
+        '/api/clash/status': (set(), set(), 0,
+                              lambda data: service.clash_status()),
+        '/api/clash/test': (set(), set(), 0,
+                            lambda data: service.clash_test()),
     }
 
     class Handler(BaseHTTPRequestHandler):

@@ -59,6 +59,7 @@ from uav_downloader.sites.hanime1 import Hanime1Browser
 from uav_downloader.sites.huangguo import HuangguoBrowser
 from uav_downloader.sites.supjav import SupJavBrowser
 from uav_downloader.ui.preview import open_video_preview
+from uav_downloader.web import clash as clash_module
 from uav_downloader.web import library as library_module
 
 
@@ -82,6 +83,9 @@ _PREF_KEYS = frozenset({
     'theme', 'ui_mode', 'subtitle', 'recognition_quality', 'filename_mode',
     'filename_template', 'speed_limit_mbps', 'auto_retry_count',
     'minimum_free_gb', 'notify_on_complete', 'proxy_url', 'proxy_mode',
+    'clash_mode', 'clash_controller', 'clash_secret', 'clash_pipe',
+    'clash_group', 'clash_timeout_ms', 'clash_concurrency',
+    'clash_auto_minutes',
 })
 _VALID_THEMES = frozenset({'system', 'light', 'dark'})
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
@@ -276,6 +280,8 @@ class DesktopService:
         self._thumb_lock = threading.Lock()
         self._thumb_allow: set[str] = set()
         self._thumb_order: collections.deque = collections.deque()
+        self._clash_lock = threading.Lock()
+        self._clash_job = None
 
         try:
             from uav_downloader.sites.base import set_resolution_pref, speed_limiter
@@ -379,6 +385,22 @@ class DesktopService:
             'proxy_mode': proxy_mode,
             'system_proxy_status': system_proxy_status,
             'system_proxy_url': system_proxy_url,
+            'clash_mode': self._pref(config.get_clash_mode, 'auto', str),
+            'clash_controller': self._pref(
+                config.get_clash_controller,
+                config.DEFAULT_CLASH_CONTROLLER, str),
+            'clash_secret': self._pref(config.get_clash_secret, '', str),
+            'clash_pipe': self._pref(config.get_clash_pipe, '', str),
+            'clash_group': self._pref(config.get_clash_group, '', str),
+            'clash_timeout_ms': self._pref(
+                config.get_clash_timeout_ms,
+                config.DEFAULT_CLASH_TIMEOUT_MS, int),
+            'clash_concurrency': self._pref(
+                config.get_clash_concurrency,
+                config.DEFAULT_CLASH_CONCURRENCY, int),
+            'clash_auto_minutes': self._pref(
+                config.get_clash_auto_minutes,
+                config.DEFAULT_CLASH_AUTO_MINUTES, int),
         }
 
     def bootstrap(self) -> dict:
@@ -418,6 +440,139 @@ class DesktopService:
 
     def open_library_video(self, name) -> dict:
         return {'opened': bool(library_module.open_video(self.dest, name))}
+
+    # ── Clash controller ─────────────────────────────────────────────
+    def _clash_client(self):
+        timeout_ms = self._pref(
+            config.get_clash_timeout_ms, config.DEFAULT_CLASH_TIMEOUT_MS, int)
+        return clash_module.ClashClient(
+            mode=self._pref(config.get_clash_mode, 'auto', str),
+            controller=self._pref(
+                config.get_clash_controller,
+                config.DEFAULT_CLASH_CONTROLLER, str),
+            secret=self._pref(config.get_clash_secret, '', str),
+            pipe=self._pref(config.get_clash_pipe, '', str),
+            timeout=max(20.0, min(90.0, timeout_ms / 1000.0 * 2 + 15.0)),
+        )
+
+    def _clash_job_snapshot(self):
+        with self._clash_lock:
+            job = self._clash_job
+            if not isinstance(job, dict):
+                return None
+            results = {}
+            for node, cells in job['results'].items():
+                results[node] = {
+                    site: dict(cell) for site, cell in cells.items()
+                }
+            return {
+                'state': job['state'],
+                'started_at': job['started_at'],
+                'finished_at': job.get('finished_at'),
+                'total': job['total'],
+                'done': job['done'],
+                'group': job['group'],
+                'nodes': list(job['nodes']),
+                'sites': [
+                    {'key': key, 'url': url} for key, url in job['sites']
+                ],
+                'results': results,
+                'error': job.get('error', ''),
+            }
+
+    def _clash_info(self) -> dict:
+        info = {
+            'available': False,
+            'transport': '',
+            'endpoint': '',
+            'version': '',
+            'groups': [],
+            'group': '',
+            'nodes': [],
+            'sites': [
+                {'key': key, 'url': url} for key, url in _SPEEDTEST_TARGETS
+            ],
+            'error': '',
+        }
+        try:
+            client = self._clash_client()
+            version, proxies, rules = clash_module.probe(client)
+            groups, selected = clash_module.groups_summary(
+                proxies, rules,
+                self._pref(config.get_clash_group, '', str))
+            nodes = clash_module.group_nodes(
+                proxies, selected) if selected else []
+            transport = client.transport
+            info.update({
+                'available': True,
+                'transport': transport.kind if transport else '',
+                'endpoint': transport.endpoint if transport else '',
+                'version': version,
+                'groups': groups,
+                'group': selected,
+                'nodes': nodes,
+            })
+        except Exception as exc:
+            info['error'] = str(exc) or type(exc).__name__
+        return info
+
+    def clash_status(self) -> dict:
+        return {'info': self._clash_info(), 'job': self._clash_job_snapshot()}
+
+    def clash_test(self) -> dict:
+        info = self._clash_info()
+        with self._clash_lock:
+            running = (
+                isinstance(self._clash_job, dict) and
+                self._clash_job.get('state') == 'running')
+        if running or not info['available'] or not info['nodes']:
+            return {'info': info, 'job': self._clash_job_snapshot()}
+        timeout_ms = self._pref(
+            config.get_clash_timeout_ms, config.DEFAULT_CLASH_TIMEOUT_MS, int)
+        concurrency = self._pref(
+            config.get_clash_concurrency,
+            config.DEFAULT_CLASH_CONCURRENCY, int)
+        client = self._clash_client()
+        sites = [(s['key'], s['url']) for s in info['sites']]
+        job = {
+            'state': 'running',
+            'started_at': time.time(),
+            'finished_at': None,
+            'total': len(info['nodes']) * len(sites),
+            'done': 0,
+            'group': info['group'],
+            'nodes': list(info['nodes']),
+            'sites': sites,
+            'results': {node: {} for node in info['nodes']},
+            'error': '',
+        }
+        with self._clash_lock:
+            self._clash_job = job
+
+        def on_cell(node, site, outcome):
+            with self._clash_lock:
+                job['results'].setdefault(node, {})[site] = dict(outcome)
+                job['done'] = min(job['total'], job['done'] + 1)
+
+        def runner():
+            try:
+                clash_module.run_matrix(
+                    client, info['group'], info['nodes'], sites,
+                    timeout_ms=timeout_ms, concurrency=concurrency,
+                    on_cell=on_cell)
+                with self._clash_lock:
+                    job['state'] = 'done'
+                    job['done'] = job['total']
+                    job['finished_at'] = time.time()
+            except Exception as exc:
+                with self._clash_lock:
+                    job['state'] = 'error'
+                    job['error'] = str(exc)[:200]
+                    job['finished_at'] = time.time()
+
+        threading.Thread(
+            target=runner, daemon=True, name='clash-matrix').start()
+        return {'info': info, 'job': self._clash_job_snapshot()}
 
     def speedtest(self) -> dict:
         """Probe all featured sites in parallel and report latency per site."""
@@ -1300,6 +1455,47 @@ class DesktopService:
             if not isinstance(value, str) or value not in config.VALID_PROXY_MODES:
                 raise ValueError('Proxy mode must be manual, system, or direct')
             validated['proxy_mode'] = value
+        if 'clash_mode' in patch:
+            value = patch['clash_mode']
+            if (not isinstance(value, str) or
+                    value not in config.VALID_CLASH_MODES):
+                raise ValueError('Clash mode must be auto, http, or pipe')
+            validated['clash_mode'] = value
+        for key, limit in (
+                ('clash_controller', config.MAX_CLASH_TEXT_LENGTH),
+                ('clash_secret', config.MAX_CLASH_TEXT_LENGTH),
+                ('clash_pipe', config.MAX_CLASH_TEXT_LENGTH),
+                ('clash_group', config.MAX_CLASH_TEXT_LENGTH)):
+            if key in patch:
+                value = patch[key]
+                if not isinstance(value, str) or len(value) > limit:
+                    raise ValueError(f'Invalid {key}')
+                if _CONTROL_RE.search(value):
+                    raise ValueError(f'Invalid {key}')
+                validated[key] = value.strip()
+        if 'clash_timeout_ms' in patch:
+            value = patch['clash_timeout_ms']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('clash_timeout_ms must be an integer')
+            if not (config.MIN_CLASH_TIMEOUT_MS <= value <=
+                    config.MAX_CLASH_TIMEOUT_MS):
+                raise ValueError('clash_timeout_ms is out of range')
+            validated['clash_timeout_ms'] = value
+        if 'clash_concurrency' in patch:
+            value = patch['clash_concurrency']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('clash_concurrency must be an integer')
+            if not (config.MIN_CLASH_CONCURRENCY <= value <=
+                    config.MAX_CLASH_CONCURRENCY):
+                raise ValueError('clash_concurrency is out of range')
+            validated['clash_concurrency'] = value
+        if 'clash_auto_minutes' in patch:
+            value = patch['clash_auto_minutes']
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError('clash_auto_minutes must be an integer')
+            if not 0 <= value <= config.MAX_CLASH_AUTO_MINUTES:
+                raise ValueError('clash_auto_minutes is out of range')
+            validated['clash_auto_minutes'] = value
 
         def _apply(callback):
             try:
@@ -1382,6 +1578,18 @@ class DesktopService:
         if 'proxy_mode' in validated:
             value = validated['proxy_mode']
             _apply(lambda: config.set_proxy_mode(value))
+        for key, setter in (
+                ('clash_mode', config.set_clash_mode),
+                ('clash_controller', config.set_clash_controller),
+                ('clash_secret', config.set_clash_secret),
+                ('clash_pipe', config.set_clash_pipe),
+                ('clash_group', config.set_clash_group),
+                ('clash_timeout_ms', config.set_clash_timeout_ms),
+                ('clash_concurrency', config.set_clash_concurrency),
+                ('clash_auto_minutes', config.set_clash_auto_minutes)):
+            if key in validated:
+                value = validated[key]
+                _apply(lambda setter=setter, value=value: setter(value))
 
         return {
             'prefs': self.prefs(),

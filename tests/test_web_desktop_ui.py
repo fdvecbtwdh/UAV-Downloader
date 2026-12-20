@@ -40,6 +40,11 @@ def test_html_shell_and_asset_links():
         'id="tabLibrary"', 'id="viewLibrary"', 'id="libSearch"', 'id="libRefresh"',
         'id="libStatus"', 'id="libCounts"', 'id="libEmpty"', 'id="libGrid"',
         'id="uiModeToggle"', 'id="selectionBar"',
+        'id="clashMode"', 'id="clashController"', 'id="clashSecret"',
+        'id="clashPipe"', 'id="clashGroup"', 'id="clashTimeout"',
+        'id="clashConcurrency"', 'id="clashAuto"', 'id="clashSave"',
+        'id="clashRefresh"', 'id="clashTest"', 'id="clashStatus"',
+        'id="clashProgress"', 'id="clashResults"',
     ):
         assert marker in HTML, marker
 
@@ -380,6 +385,54 @@ def test_network_error_hints_wired():
     # Messages that already carry advice do not get a second hint.
     advice = re.search(r'const HINT_ADVICE_RE = /(.*)/i;', JS)
     assert advice and '请重试' in advice.group(1) and 'please try' in advice.group(1)
+
+
+def test_clash_panel_wired():
+    tables = _i18n_tables()
+    for key in (
+            'clashHeading', 'clashModeLabel', 'clashModeAuto', 'clashModeHttp',
+            'clashModePipe', 'clashControllerLabel', 'clashControllerPlaceholder',
+            'clashSecretLabel', 'clashPipeLabel', 'clashPipePlaceholder',
+            'clashGroupLabel', 'clashGroupAuto', 'clashTimeoutLabel',
+            'clashConcurrencyLabel', 'clashAutoLabel', 'clashSave', 'clashRefresh',
+            'clashTest', 'clashNode', 'clashConnected', 'clashUnavailable',
+            'clashProgress', 'clashDone', 'clashFailed', 'clashFailCell',
+            'clashSaved', 'clashResultsLabel'):
+        assert tables['en'].get(key), key
+        assert tables['zh'].get(key), key
+    assert '无法连接 Clash 控制接口' in tables['zh']['clashUnavailable']
+    assert 'Clash 控制接口' in tables['zh']['clashConnected']
+    for marker in (
+            'id="clashMode"', 'id="clashController"', 'id="clashSecret"',
+            'id="clashPipe"', 'id="clashGroup"', 'id="clashTimeout"',
+            'id="clashConcurrency"', 'id="clashAuto"', 'id="clashSave"',
+            'id="clashRefresh"', 'id="clashTest"', 'id="clashStatus"',
+            'id="clashProgress"', 'id="clashResults"'):
+        assert marker in HTML, marker
+    for needle in (
+        'api("/api/clash/status", {})',
+        'api("/api/clash/test", {})',
+        'function loadClashStatus()',
+        'function runClashTest()',
+        'function saveClashPrefs()',
+        'function scheduleClashPoll()',
+        'function scheduleClashAuto()',
+        'function renderClashResults()',
+        '$("clashTest").addEventListener("click", runClashTest)',
+        '$("clashSave").addEventListener("click", saveClashPrefs)',
+        '$("clashRefresh").addEventListener("click"',
+        'state.clashAutoTimer',
+        '"clash-table"',
+        'setSettingsStatus({key: "clashSaved"})',
+        'if (name === "settings" && state.token && !state.authStopped) loadClashStatus();',
+        'scheduleClashAuto();',
+    ):
+        assert needle in JS, needle
+    assert '.clash-table{' in CSS and '.clash-ok{' in CSS and '.clash-fail{' in CSS
+    render_src = JS.split('function renderClashResults() {', 1)[1].split('\n}', 1)[0]
+    assert 'el("table", "clash-table")' in render_src
+    assert 'createElement("thead")' in render_src
+    assert 'innerHTML' not in render_src
 
 
 def test_poll_gating_and_render_performance_wiring():

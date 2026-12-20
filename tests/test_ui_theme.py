@@ -160,18 +160,20 @@ def test_windows_distribution_is_hardened_and_verifiable():
 
 def test_all_readme_languages_are_complete_and_cross_linked():
     root = Path(__file__).resolve().parents[1]
-    # All READMEs are translations of this fork's own readme (README.md).
+    # All READMEs are translations of this fork's own readme (README.md,
+    # Simplified Chinese); Traditional Chinese lives in README.zh-TW.md.
+    assert not (root / 'README.zh-CN.md').exists()
     readmes = {
         'zh-Hans': root / 'README.md',
-        'zh-Hans-alias': root / 'README.zh-CN.md',
+        'zh-Hant': root / 'README.zh-TW.md',
         'en': root / 'README.en.md',
         'ja': root / 'README.ja.md',
     }
     cross_links = {
-        'zh-Hans': ('./README.en.md', './README.ja.md'),
-        'zh-Hans-alias': ('./README.en.md', './README.ja.md'),
-        'en': ('./README.md', './README.ja.md'),
-        'ja': ('./README.md', './README.en.md'),
+        'zh-Hans': ('./README.zh-TW.md', './README.en.md', './README.ja.md'),
+        'zh-Hant': ('./README.md', './README.en.md', './README.ja.md'),
+        'en': ('./README.md', './README.zh-TW.md', './README.ja.md'),
+        'ja': ('./README.md', './README.zh-TW.md', './README.en.md'),
     }
 
     for language, path in readmes.items():
@@ -191,9 +193,8 @@ def test_all_readme_languages_are_complete_and_cross_linked():
             'JableTV', 'MissAV', 'SupJav', 'Hanime1',
         )), language
 
-    assert readmes['zh-Hans'].read_text(encoding='utf-8') == (
-        readmes['zh-Hans-alias'].read_text(encoding='utf-8'))
     assert '全部重试' in readmes['zh-Hans'].read_text(encoding='utf-8')
+    assert '全部重試' in readmes['zh-Hant'].read_text(encoding='utf-8')
     assert 'Retry all' in readmes['en'].read_text(encoding='utf-8')
     assert 'すべて再試行' in readmes['ja'].read_text(encoding='utf-8')
     # The star history chart belongs to this fork now, not upstream.

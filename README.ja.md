@@ -1,5 +1,5 @@
 <p align="center">
-  <strong>日本語</strong> · <a href="./README.md">简体中文</a> · <a href="./README.en.md">English</a> · <a href="./MANUAL.th.md">คู่มือภาษาไทย</a>
+  <strong>日本語</strong> · <a href="./README.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.en.md">English</a> · <a href="./MANUAL.th.md">คู่มือภาษาไทย</a>
 </p>
 
 <h1 align="center">UAV Downloader <sub>個人フォーク</sub></h1>

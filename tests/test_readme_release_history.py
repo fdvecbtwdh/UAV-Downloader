@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("README.md", "README.zh-CN.md", "README.en.md", "README.ja.md")
+FILES = ("README.md", "README.zh-TW.md", "README.en.md", "README.ja.md")
 SECTIONS = {
     'README.md': ('## 简介', '## 本分支的改动', '## 运行', '## 测试',
                   '## Stars 与项目活动', '## 许可证与说明'),
+    'README.zh-TW.md': ('## 簡介', '## 本分支的改動', '## 執行', '## 測試',
+                        '## Stars 與專案活動', '## 授權與說明'),
     'README.en.md': ('## About', '## What this fork changes', '## Run',
                      '## Tests', '## Stars and activity', '## License'),
     'README.ja.md': ('## 概要', '## このフォークの変更点', '## 実行',
@@ -47,5 +49,10 @@ def test_fork_readme_has_badges_downloads_and_sections(filename):
         assert heading in text, (filename, heading)
 
 
-def test_simplified_home_and_zh_alias_match():
-    assert read('README.md') == read('README.zh-CN.md')
+def test_traditional_chinese_file_replaces_zh_cn():
+    # The homepage is Simplified Chinese, so the second Chinese readme is
+    # Traditional Chinese (README.zh-TW.md) instead of README.zh-CN.md.
+    assert not (ROOT / 'README.zh-CN.md').exists()
+    traditional = read('README.zh-TW.md')
+    assert '## 簡介' in traditional and '## 授權與說明' in traditional
+    assert traditional != read('README.md')

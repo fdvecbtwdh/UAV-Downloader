@@ -1,0 +1,45 @@
+name: sync-upstream-star-history
+
+# Upstream's daily star-history bot commit only changes its own
+# docs/assets/star-history.svg. Merge those commits with the "ours" strategy
+# so the fork stops showing "behind upstream" for them without touching our
+# own chart. Any other upstream change is left for manual review.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency: sync-upstream-star-history
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge star-history-only upstream commits
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/Alos21750/UAV-Downloader.git
+          git fetch upstream master
+          base=$(git merge-base HEAD upstream/master)
+          if [ "$base" = "$(git rev-parse upstream/master)" ]; then
+            echo "Already up to date with upstream."
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base" upstream/master)
+          if [ "$changed" != "docs/assets/star-history.svg" ]; then
+            echo "Upstream has non-star-history changes; leaving them for manual merge:"
+            echo "$changed"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge -s ours --no-edit upstream/master
+          git push origin HEAD:master

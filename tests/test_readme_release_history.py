@@ -1,33 +1,51 @@
-"""The Windows release build runs these offline checks before packaging."""
+"""The Windows release build runs these offline checks before packaging.
+
+The fork replaced the inherited upstream README translations with its own
+translations, so the old upstream release-history check no longer applies.
+These tests keep the four fork README files complete and in sync instead.
+"""
 from pathlib import Path
-import re
 
 import pytest
 
-from uav_downloader.metadata import GITHUB_REPOSITORY, VERSION
-
-
 ROOT = Path(__file__).resolve().parents[1]
-# README.md is this fork's own concise readme; the upstream release notes live in
-# the inherited translated readmes.
-FILES = ("README.en.md", "README.zh-CN.md", "README.ja.md")
-ENTRY = re.compile(
-    r"^### \[(v\d+\.\d+\.\d+)\]\(https://github\.com/"
-    + re.escape(GITHUB_REPOSITORY)
-    + r"/releases/tag/\1\) [^\n]+\n\n([^#\s][^\n]*)",
-    re.MULTILINE,
-)
+FILES = ("README.md", "README.zh-CN.md", "README.en.md", "README.ja.md")
+SECTIONS = {
+    'README.md': ('## 简介', '## 本分支的改动', '## 运行', '## 测试',
+                  '## Stars 与项目活动', '## 许可证与说明'),
+    'README.en.md': ('## About', '## What this fork changes', '## Run',
+                     '## Tests', '## Stars and activity', '## License'),
+    'README.ja.md': ('## 概要', '## このフォークの変更点', '## 実行',
+                     '## テスト', '## Stars とアクティビティ', '## ライセンス'),
+}
+BADGES = ('github/v/release/fdvecbtwdh/UAV-Downloader',
+          'github/downloads/fdvecbtwdh/UAV-Downloader/total',
+          'github/stars/fdvecbtwdh/UAV-Downloader',
+          'github/license/fdvecbtwdh/UAV-Downloader')
+DOWNLOADS = ('releases/latest/download/UAV_Browser.exe',
+             'releases/latest/download/UAV_Watcher.exe',
+             'releases/latest/download/UAV_Watcher_portable.zip')
 
 
-def versions(filename):
-    return [tag for tag, _ in ENTRY.findall((ROOT / filename).read_text(encoding="utf-8"))]
+def read(filename):
+    return (ROOT / filename).read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize("filename", FILES)
-def test_readme_has_current_and_synchronized_release_notes(filename):
-    tags = versions(filename)
-    assert tags[:1] == [f"v{VERSION}"], f"{filename}: add the current release summary first"
-    assert tags == versions(FILES[0]), f"{filename}: incomplete or reordered translation"
-    keys = [tuple(map(int, tag[1:].split("."))) for tag in tags]
-    assert keys == sorted(set(keys), reverse=True)
-    assert {f"v3.8.{patch}" for patch in range(7)} <= set(tags)
+def test_fork_readme_has_badges_downloads_and_sections(filename):
+    text = read(filename)
+    assert '\ufffd' not in text
+    assert 'fdvecbtwdh/UAV-Downloader' in text
+    assert 'https://github.com/Alos21750/UAV-Downloader' in text
+    assert 'star-history.svg' in text
+    for badge in BADGES:
+        assert badge in text, (filename, badge)
+    for download in DOWNLOADS:
+        assert download in text, (filename, download)
+    sections = SECTIONS.get(filename, SECTIONS['README.md'])
+    for heading in sections:
+        assert heading in text, (filename, heading)
+
+
+def test_simplified_home_and_zh_alias_match():
+    assert read('README.md') == read('README.zh-CN.md')

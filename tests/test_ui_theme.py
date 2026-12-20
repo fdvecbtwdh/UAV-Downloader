@@ -160,31 +160,46 @@ def test_windows_distribution_is_hardened_and_verifiable():
 
 def test_all_readme_languages_are_complete_and_cross_linked():
     root = Path(__file__).resolve().parents[1]
-    # README.md is the fork's own readme; the inherited upstream translations
-    # keep their original cross-linked, complete content.
+    # All READMEs are translations of this fork's own readme (README.md).
     readmes = {
-        'zh-Hans': root / 'README.zh-CN.md',
+        'zh-Hans': root / 'README.md',
+        'zh-Hans-alias': root / 'README.zh-CN.md',
         'en': root / 'README.en.md',
         'ja': root / 'README.ja.md',
     }
-    language_labels = ('繁體中文', '简体中文', 'English', '日本語')
+    cross_links = {
+        'zh-Hans': ('./README.en.md', './README.ja.md'),
+        'zh-Hans-alias': ('./README.en.md', './README.ja.md'),
+        'en': ('./README.md', './README.ja.md'),
+        'ja': ('./README.md', './README.en.md'),
+    }
 
     for language, path in readmes.items():
         assert path.is_file(), language
         text = path.read_text(encoding='utf-8')
         assert '\ufffd' not in text, language
-        assert len(text.splitlines()) >= 70, language
-        assert all(label in text for label in language_labels), language
+        assert len(text.splitlines()) >= 60, language
+        for target in cross_links[language]:
+            assert target in text, (language, target)
         assert all(token in text for token in (
             'UAV Downloader', 'UAV_Browser.exe', 'UAV_Watcher.exe',
-            '.ja.srt', '.en.srt', '.zh-TW.srt',
-            'ghcr.io/alos21750/uav-downloader:latest',
+            'UAV_Watcher_portable.zip', 'pywebview', 'uav-browser',
+            '--ui tk', 'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
+            '.ja.srt', '.en.srt', '.zh-TW.srt', 'Apache-2.0',
+            'Alos21750/UAV-Downloader', 'fdvecbtwdh/UAV-Downloader',
+            'Clash', 'star-history.svg',
             'JableTV', 'MissAV', 'SupJav', 'Hanime1',
         )), language
 
-    assert '重新排队' in readmes['zh-Hans'].read_text(encoding='utf-8')
-    assert 'requeue' in readmes['en'].read_text(encoding='utf-8').lower()
-    assert '再キュー' in readmes['ja'].read_text(encoding='utf-8')
+    assert readmes['zh-Hans'].read_text(encoding='utf-8') == (
+        readmes['zh-Hans-alias'].read_text(encoding='utf-8'))
+    assert '全部重试' in readmes['zh-Hans'].read_text(encoding='utf-8')
+    assert 'Retry all' in readmes['en'].read_text(encoding='utf-8')
+    assert 'すべて再試行' in readmes['ja'].read_text(encoding='utf-8')
+    # The star history chart belongs to this fork now, not upstream.
+    chart = (root / 'docs' / 'assets' / 'star-history.svg').read_text(
+        encoding='utf-8')
+    assert 'GitHub star history for fdvecbtwdh/UAV-Downloader' in chart
 
 
 def test_fork_readme_links_upstream_and_documents_features():
@@ -203,13 +218,12 @@ def test_fork_readme_links_upstream_and_documents_features():
 
 def test_windows_security_guidance_does_not_ask_for_defender_bypass():
     root = Path(__file__).resolve().parents[1]
-    chinese = (root / 'README.zh-CN.md').read_text(encoding='utf-8')
-    english = (root / 'README.en.md').read_text(encoding='utf-8')
+    chinese = (root / 'README.md').read_text(encoding='utf-8')
     security_path = root / 'WINDOWS_SECURITY.md'
 
     assert security_path.is_file()
     security = security_path.read_text(encoding='utf-8')
-    combined = '\n'.join((chinese, english, security))
+    combined = '\n'.join((chinese, security))
 
     assert 'UAV_Watcher_portable.zip' in combined
     assert 'UAV_SHA256SUMS.txt' in security
@@ -225,7 +239,6 @@ def test_windows_security_guidance_does_not_ask_for_defender_bypass():
     assert 'unsigned' in security.lower()
     assert '不要為了上傳而自行還原隔離檔' in security
     assert 'Do not restore a quarantined file merely to upload it' in security
-    assert 'stop and report it if the fallback is also detected' in english
 
     lowered = combined.lower()
     for unsafe_advice in (

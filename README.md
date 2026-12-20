@@ -1,5 +1,5 @@
 <p align="center">
-  <strong>简体中文</strong> · <a href="./README.en.md">English（上游）</a> · <a href="./README.ja.md">日本語（上游）</a> · <a href="./README.zh-CN.md">上游原版（简体中文）</a> · <a href="./MANUAL.th.md">คู่มือภาษาไทย</a>
+  <strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="./README.ja.md">日本語</a> · <a href="./MANUAL.th.md">คู่มือภาษาไทย</a>
 </p>
 
 <h1 align="center">UAV Downloader <sub>个人分支</sub></h1>
@@ -33,7 +33,7 @@
 - 下载完成后自动生成 AI 字幕（`.ja.srt` / `.en.srt` / `.zh-TW.srt`），默认在本机识别，无需 API Key。
 - 无头 CLI 与 Docker（amd64 / arm64）。
 
-本页只说明本分支的改动；`README.en.md`、`README.ja.md`、`README.zh-CN.md` 与 `docs/` 是上游原版文档。
+本页只说明本分支的改动；`docs/` 与 `MANUAL.th.md` 保留上游原版文档。
 
 ## 本分支的改动
 
@@ -59,6 +59,7 @@ uav-browser --nogui --url "..." -o D:\videos         # 无界面下载（同上�
 ```
 
 - 设置与队列保存在 `%APPDATA%\UAV Downloader\`，与上游共用 `download_queue.csv` / `ui_prefs.json`，两个界面不要同时打开。
+- 本机可以把启动命令存成 `UAV-Browser.cmd` 双击运行（本机自建，不入库）。
 - 代理：设置 → 代理选「使用 Windows 系统代理」（如 Clash）或手填地址；`direct` 为直连。
 - 常用偏好：`ui_mode`（`video`/`lite`）、`fast_engine` / `fast_connections`、`clash_mode`（`auto`/`http`/`pipe`）、`clash_controller`、`clash_timeout_ms`、`clash_auto_minutes`。
 
@@ -78,10 +79,10 @@ python -m pytest -q --timeout=30
   <img src="./docs/assets/star-history.svg" width="100%" alt="UAV Downloader GitHub Star 历史" />
 </p>
 
-图表由上游仓库的 GitHub Actions 按 Star 时间戳自动生成，展示上游项目 Alos21750/UAV-Downloader 的 Star 历史（fork 仓库默认不启用该工作流）；本分支自身的实时数据见顶部徽章。
+图表由本仓库的 GitHub Actions（`.github/workflows/star-history.yml`）按 Star 时间戳自动生成，只记录日期、不记录用户名，每日更新。
 
 ## 许可证与说明
 
-代码沿用上游 [Apache License 2.0](./LICENSE)。本工具仅供合法的个人或研究用途，请遵守所在地法律与网站条款，只下载您有权保存的内容。
+代码沿用上游 [Apache-2.0](./LICENSE)。本工具仅供合法的个人或研究用途，请遵守所在地法律与网站条款，只下载您有权保存的内容。
 
 上游项目：[Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader) · 版本与下载见 [Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases)。

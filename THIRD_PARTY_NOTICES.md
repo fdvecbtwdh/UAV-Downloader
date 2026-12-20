@@ -13,6 +13,20 @@ Licensed under the Apache License, Version 2.0. The full license text is
 included in [`third_party_licenses/hls.js-1.7.4-NOTICE.txt`](./third_party_licenses/hls.js-1.7.4-NOTICE.txt)
 and the repository [`LICENSE`](./LICENSE).
 
+## Bundled ArtPlayer (5.4.0)
+
+The desktop web UI embeds a minified copy of
+[ArtPlayer](https://github.com/zhw2590582/ArtPlayer) 5.4.0 as
+`src/uav_downloader/web/artplayer_js.py` so the in-app watch page can use a
+full-featured HTML5 player without loading code from a CDN. ArtPlayer's
+stylesheet is bundled into `/app.css` instead of being injected inline so the
+desktop CSP can stay `style-src 'self'`.
+
+Copyright (c) 2018 Harvey Zhao
+
+Licensed under the MIT License. The full license text is included in
+[`third_party_licenses/ArtPlayer-5.4.0-NOTICE.txt`](./third_party_licenses/ArtPlayer-5.4.0-NOTICE.txt).
+
 ## Bundled Windows FFmpeg (v3.5.1 and later builds)
 
 The Windows release build supplies an independently built FFmpeg 7.1 executable

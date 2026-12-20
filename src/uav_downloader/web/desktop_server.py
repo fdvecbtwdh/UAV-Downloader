@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from uav_downloader.core.storage import StorageWriteError
 
+from .artplayer_js import ARTPLAYER_JS
 from .desktop_ui import HTML, CSS, JS
 from .hls_js import HLS_JS
 from .server import BoundedServer, validate_token
@@ -86,6 +87,14 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                       _page_call),
         '/api/search': ({'site', 'query'}, {'site', 'query'}, 0,
                         lambda data: service.search(data['site'], data['query'])),
+        '/api/filters': ({'site'}, {'site'}, 0,
+                         lambda data: service.filters(data['site'])),
+        '/api/browse': (
+            {'site', 'query', 'genre', 'sort', 'date', 'duration', 'tags',
+             'filters', 'sort_by', 'hot_time'}, {'site'}, 0,
+            lambda data: service.browse(data['site'], data)),
+        '/api/explore': ({'site'}, {'site'}, 0,
+                         lambda data: service.explore(data['site'])),
         '/api/thumb': ({'url', 'site'}, {'url'}, 0,
                        lambda data: service.thumbnail(
                            data['url'], data.get('site', ''))),
@@ -272,6 +281,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                 self._send(200, *static[self.path])
             elif self.path == '/hls.js':
                 self._send(200, HLS_JS, 'text/javascript; charset=utf-8')
+            elif self.path == '/artplayer.js':
+                self._send(200, ARTPLAYER_JS, 'text/javascript; charset=utf-8')
             elif (self.path.startswith('/media/')
                   and not self.path.startswith('/media/../')):
                 self._handle_media()

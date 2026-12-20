@@ -18,6 +18,11 @@ def test_html_shell_and_asset_links():
         'id="viewBrowse"', 'id="viewDownloads"', 'id="viewSettings"',
         'id="videoGrid"', 'id="downloadList"', 'id="siteSelect"',
         'id="categoryList"', 'id="searchForm"', 'id="addForm"',
+        'id="browseHomeBtn"', 'id="browseFilterPanel"', 'id="browseFilterFields"',
+        'id="browseFilterTagsWrap"', 'id="browseTagSearch"', 'id="browseFilterTags"',
+        'id="browseFilterTagsEmpty"', 'id="browseFilterLinks"', 'id="browseApplyFilters"',
+        'id="browseResetFilters"', 'id="browseFilterStatus"', 'id="browseExplore"',
+        'id="browseExploreRows"', 'id="browsePager"',
         'id="prefDest"', 'id="prefResolution"', 'id="prefWorkers"',
         'id="prefConcurrency"', 'id="prefLang"', 'id="authBanner"',
         'id="authMessage"', 'id="downloadsEmpty"', 'id="browseStatus"',
@@ -43,10 +48,12 @@ def test_html_shell_and_asset_links():
         'id="histClear"', 'id="histStatus"', 'id="histCount"',
         'id="histEmpty"', 'id="histGrid"',
         'id="viewWatch"', 'id="watchBack"', 'id="watchOpenSource"',
-        'id="watchDownload"', 'id="watchStatus"', 'id="watchVideo"',
-        'id="watchSource"', 'id="watchTitle"', 'id="watchMeta"',
-        'id="watchTags"', 'id="watchDesc"', 'id="watchRelatedSection"',
-        'id="watchRelated"',
+        'id="watchDownload"', 'id="watchStatus"', 'id="watchPlayer"',
+        'id="watchSource"', 'id="watchSourceRow"', 'id="watchTitle"', 'id="watchMeta"',
+        'id="watchLikeBadge"', 'id="watchUploader"', 'id="watchDescPanel"',
+        'id="watchDescToggle"', 'id="watchGenres"', 'id="watchGenreRow"',
+        'id="watchTagRow"', 'id="watchTags"', 'id="watchDesc"',
+        'id="watchRelatedSection"', 'id="watchRelated"',
         'id="uiModeToggle"', 'id="selectionBar"',
         'id="tabWatcher"', 'id="viewWatcher"',
         'id="watcherStart"', 'id="watcherStop"', 'id="watcherScanNow"', 'id="watcherSave"',
@@ -143,7 +150,8 @@ def test_js_uses_contract_endpoints():
         '/api/speedtest', '/api/open_url', '/api/downloads/retry_all',
         '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
         '/api/history', '/api/history/add', '/api/history/clear',
-        '/api/watch/info',
+        '/api/watch/info', '/api/filters', '/api/browse', '/api/explore',
+        '/artplayer.js',
         '/api/watcher/catalog', '/api/watcher/state', '/api/watcher/config',
         '/api/watcher/start', '/api/watcher/stop', '/api/watcher/scan_now',
     ):
@@ -580,10 +588,13 @@ def test_watch_view_wired():
         ('watchRelated', 'Related videos', '相关视频'),
         ('watchNoSource', 'No playable source found.', '没有可用的播放源。'),
         ('watchViews', '{n} views', '{n} 次观看'),
-        ('watchLikes', '{n} likes', '{n} 个赞'),
+        ('watchLikes', 'Likes: {n}', '点赞：{n}'),
         ('watchUploader', 'Uploader: {name}', '上传者：{name}'),
         ('watchDate', 'Released: {date}', '上架：{date}'),
         ('watchDuration', 'Duration: {duration}', '时长：{duration}'),
+        ('watchShowMore', 'Show more', '展开更多'),
+        ('watchShowLess', 'Show less', '收起'),
+        ('watchPlaybackFailed', 'Playback failed. Try another source or line.', '播放失败，请尝试切换清晰度或线路。'),
         ('hlsLoadFailed', 'Could not load the video player.', '无法加载视频播放器。'),
     ):
         assert tables['en'].get(key) == en_value, key
@@ -591,27 +602,41 @@ def test_watch_view_wired():
 
     assert HTML.index('id="viewHistory"') < HTML.index('id="viewWatch"') < HTML.index('id="viewSettings"')
     assert 'id="viewWatch" class="view watch-view" hidden' in HTML
-    assert '<video id="watchVideo" controls playsinline preload="metadata">' in HTML
+    assert '<div id="watchPlayer" class="watch-player"></div>' in HTML
+    assert '<video id="watchVideo"' not in HTML
     assert '<select id="watchSource">' in HTML
     assert 'for="watchSource" data-i18n="watchSourceLabel"' in HTML
-    assert '<section class="watch-related" id="watchRelatedSection">' in HTML
+    assert 'id="watchSourceRow" class="watch-source-row" hidden' in HTML
+    assert '<section class="watch-related" id="watchRelatedSection" hidden>' in HTML
     assert 'id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"' in HTML
+    assert 'id="watchDescToggle" class="watch-desc-toggle" aria-expanded="false" data-i18n="watchShowMore"' in HTML
+    assert 'id="watchGenres" class="chips watch-tags"' in HTML
+    assert 'id="watchTags" class="chips watch-tags"' in HTML
     assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 6
     assert HTML.count('class="tab-btn active"') == 1
 
     for needle in (
         'api("/api/watch/info", {url})',
         '"/hls.js"',
+        '"/artplayer.js"',
         'function openWatch(',
         'function renderWatch(',
         'function renderWatchRelated(',
-        'function playWatchSource(',
+        'async function playWatchSource(',
         'async function loadHls()',
+        'async function loadArtPlayer()',
+        'function destroyWatchPlayer()',
         'function showWatchView()',
         'function stopWatchPlayback()',
-        'new Hls({enableWorker: false})',
-        'hls.loadSource(source.url)',
+        'function searchWatchTerm(',
+        'function syncWatchDescToggle()',
+        'new window.Hls({enableWorker: false})',
+        'hls.loadSource(url)',
         'hls.attachMedia(video)',
+        'const art = new Artplayer(options);',
+        'type: source.kind === "hls" ? "m3u8" : "mp4"',
+        'customType: {',
+        'm3u8: function (video, url, art)',
         'recordHistory(video, site);',
         'fetch("/api/thumb"',
         'data.cover',
@@ -619,17 +644,25 @@ def test_watch_view_wired():
         'URL.revokeObjectURL(state.watchCoverUrl)',
         'state.watchCoverUrl = null',
         'state.watchHlsPromise',
+        'state.watchArtPromise',
+        'state.watchArt = null',
         'state.watchSeq++',
         'watch: null',
         'watchBusy: false',
         'watchSeq: 0',
-        'watchHls: null',
+        'watchPlaySeq: 0',
+        '++state.watchPlaySeq',
+        'const stale = () => seq !== state.watchPlaySeq || openSeq !== state.watchSeq;',
+        'watchArt: null',
+        'watchArtPromise: null',
         'watchHlsPromise: null',
         'watchCoverUrl: null',
+        'watchSite: ""',
         '$("watchBack").addEventListener("click"',
         '$("watchOpenSource").addEventListener("click"',
         '$("watchDownload").addEventListener("click"',
         '$("watchSource").addEventListener("change"',
+        '$("watchDescToggle").addEventListener("click"',
         '$("viewWatch").hidden = true;',
         'showWatchView();',
         'stopWatchPlayback();',
@@ -640,6 +673,9 @@ def test_watch_view_wired():
         't("watchLikes", {n:',
         't("watchUploader", {name:',
         't("watchSourceLabel")',
+        'key: "watchPlaybackFailed"',
+        '"watchShowMore"',
+        '"watchShowLess"',
         't("hlsLoadFailed")',
         'item.thumbnail',
         'state.thumbInfo.set(thumb.img',
@@ -648,7 +684,14 @@ def test_watch_view_wired():
         'watch-tag',
         'watch-related-card',
         'watchSource',
+        'watchSourceRow',
         'watchRelatedSection',
+        'watchGenres',
+        'watchUploader',
+        'watchLikeBadge',
+        'watchDescPanel',
+        'watchGenreRow',
+        'watchTagRow',
     ):
         assert needle in JS, needle
 
@@ -659,17 +702,99 @@ def test_watch_view_wired():
         '.watch-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
         '.watch-top #watchBack{margin-right:auto}',
         '.watch-player-panel{',
-        '.watch-player-wrap{background:#000;display:flex;justify-content:center}',
-        '#watchVideo{',
+        '.watch-player-wrap{background:#000;position:relative}',
+        '.watch-player{',
+        '#watchPlayer .art-video-player{',
         '.watch-source-row{',
         '.watch-source-row select{width:auto;min-width:150px}',
         '.watch-info{',
         '.watch-title{',
         '.watch-meta{',
-        '.watch-tags:empty{display:none}',
+        '.watch-like-badge{',
+        '.watch-uploader{',
+        '.watch-desc-panel{',
+        '.watch-desc-toggle{',
         '.watch-desc{',
+        '.watch-tag-row{',
+        '.watch-tags:empty{display:none}',
         '.watch-related{',
         '.watch-related-card .video-title{min-height:auto;cursor:pointer}',
+    ):
+        assert needle in CSS, needle
+
+
+def test_browse_filters_and_explore_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('browseHome', 'Home', '首页'),
+        ('filterGenre', 'Type', '类型'),
+        ('filterSort', 'Sort', '排序方式'),
+        ('filterDate', 'Release date', '发布日期'),
+        ('filterDuration', 'Duration', '时长'),
+        ('filterTags', 'Tags', '标签'),
+        ('filterHotTime', 'Hot time', '热门时间'),
+        ('filterCategory', 'Category', '分类'),
+        ('filterAny', 'Any', '全部'),
+        ('applyFilters', 'Apply filters', '应用筛选'),
+        ('resetFilters', 'Reset', '重置'),
+        ('exploreMore', 'More', '查看全部'),
+        ('browseTagEmpty', 'No matching tags.', '没有匹配的标签。'),
+        ('filtersEmpty', 'Choose at least one filter or enter a search term.', '请至少选择一个筛选条件或输入搜索词。'),
+        ('missavFilterNeedsQuery', 'Enter a search term to use MissAV filters.', 'MissAV 的筛选需要先输入搜索词。'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+
+    assert 'id="browseHomeBtn" class="chip home-btn" aria-pressed="false" data-i18n="browseHome"' in HTML
+    assert 'id="browseFilterPanel" class="filter-panel" hidden' in HTML
+    assert 'id="browseExplore" class="browse-explore" hidden' in HTML
+    assert 'id="browsePager" class="pager"' in HTML
+
+    for needle in (
+        'function clearExploreView()',
+        'function hideExplore()',
+        'function renderExplore(',
+        'function fallbackToFirstCategory()',
+        'async function openHomeExplore(',
+        'function collectBrowseFilterPayload()',
+        'function hasActiveBrowseFilters()',
+        'function renderBrowseFilterTags()',
+        'function renderBrowseFilters()',
+        'async function loadSiteFilters()',
+        'function resetBrowseFilters()',
+        'async function runBrowseRequest(',
+        'async function applyBrowseFilters()',
+        'api("/api/explore", {site})',
+        'api("/api/filters", {site})',
+        'api(path, payload)',
+        '"/api/browse"',
+        '"/api/search"',
+        '$("browseHomeBtn").addEventListener("click"',
+        '$("browseApplyFilters").addEventListener("click"',
+        '$("browseResetFilters").addEventListener("click", resetBrowseFilters)',
+        '$("browseTagSearch").addEventListener("input"',
+        'filter-tag-btn',
+        'filter-link-btn',
+        'explore-row',
+        'explore-more',
+        'explore-section',
+        'filtersEmpty',
+        'missavFilterNeedsQuery',
+        'state.exploreCache.set(site, data)',
+        'state.filterCache.set(site, data)',
+    ):
+        assert needle in JS, needle
+
+    for needle in (
+        '.browse-nav-row{',
+        '.filter-panel{',
+        '.browse-filter-fields{',
+        '.browse-filter-tags{',
+        '.browse-filter-links{',
+        '.browse-explore{',
+        '.explore-rows{',
+        '.explore-section{',
+        '.explore-row{',
     ):
         assert needle in CSS, needle
 

@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from uav_downloader.web import watch
 from uav_downloader.web.desktop_server import make_server
+from uav_downloader.web.artplayer_js import ARTPLAYER_CSS, ARTPLAYER_JS, ARTPLAYER_JS_VERSION
 from uav_downloader.web.hls_js import HLS_JS
 
 TOKEN = 'test-only-Z9k2W5m8P3r6D1v4J7x0N2c5'
@@ -869,6 +870,23 @@ def test_server_hls_js_asset(watch_server):
     assert body == HLS_JS.encode('utf-8')
     assert body.startswith(b'!function')
     assert 'media-src \'self\' blob:' in headers['Content-Security-Policy']
+
+
+def test_server_artplayer_js_asset_and_bundled_css(watch_server):
+    base, _service = watch_server
+    status, headers, body = _http(base, '/artplayer.js')
+    assert status == 200
+    assert headers['Content-Type'].startswith('text/javascript')
+    assert headers['Content-Length'] == str(len(body))
+    assert body == ARTPLAYER_JS.encode('utf-8')
+    assert ARTPLAYER_JS_VERSION == '5.4.0'
+    assert 'ArtPlayer' in ARTPLAYER_JS
+    # The stylesheet is served from /app.css; the bundle must not inject <style>.
+    assert 'M("artplayer-style",Wt)' not in ARTPLAYER_JS
+    assert '.art-video-player{' in ARTPLAYER_CSS
+    from uav_downloader.web.desktop_ui import CSS
+    assert '.art-video-player{' in CSS
+    assert "script-src 'self'" in headers['Content-Security-Policy']
 
 
 def test_server_media_route_streams_and_handles_errors(watch_server):

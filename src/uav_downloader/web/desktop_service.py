@@ -59,6 +59,7 @@ from uav_downloader.sites.hanime1 import Hanime1Browser
 from uav_downloader.sites.huangguo import HuangguoBrowser
 from uav_downloader.sites.supjav import SupJavBrowser
 from uav_downloader.ui.preview import open_video_preview
+from uav_downloader.web import browse as web_browse
 from uav_downloader.web import clash as clash_module
 from uav_downloader.web import history as history_module
 from uav_downloader.web import library as library_module
@@ -961,6 +962,92 @@ class DesktopService:
                 base = f'https://missav.ai/search/{eq}'
         result = self.page(site, base, 1)
         return {**result, 'base': base}
+
+    def filters(self, site: str) -> dict:
+        site = self._validate_site(site)
+        try:
+            return web_browse.filter_catalog(site)
+        except Exception as exc:
+            return {
+                'site': site, 'explore': False, 'facets': [], 'links': [],
+                'error': str(exc)[:200],
+            }
+
+    def browse(self, site: str, data: dict) -> dict:
+        site = self._validate_site(site)
+        if not isinstance(data, dict):
+            raise ValueError('Browse filters must be an object')
+        base = web_browse.build_filtered_url(
+            site,
+            query=data.get('query', ''),
+            genre=data.get('genre', ''),
+            sort=data.get('sort', ''),
+            date=data.get('date', ''),
+            duration=data.get('duration', ''),
+            tags=data.get('tags', []),
+            filters=data.get('filters', ''),
+            sort_by=data.get('sort_by', ''),
+            hot_time=data.get('hot_time', ''),
+        )
+        result = self.page(site, base, 1)
+        return {**result, 'base': base}
+
+    def explore(self, site: str) -> dict:
+        site = self._validate_site(site)
+        try:
+            data = web_browse.fetch_explore(site)
+        except MirrorsBlockedError:
+            return {'site': site, 'sections': [], 'blocked': True, 'error': ''}
+        except Exception as exc:
+            return {
+                'site': site, 'sections': [], 'blocked': False,
+                'error': str(exc)[:200],
+            }
+        sections = []
+        try:
+            for section in data.get('sections', []) or []:
+                if not isinstance(section, dict):
+                    continue
+                videos = []
+                for video in section.get('videos', []) or []:
+                    if len(videos) >= _MAX_VIDEO_ITEMS:
+                        break
+                    if not isinstance(video, dict):
+                        continue
+                    raw_url = video.get('url')
+                    if not isinstance(raw_url, str):
+                        continue
+                    raw_url = raw_url.strip()
+                    if not raw_url:
+                        continue
+                    title = video.get('title')
+                    thumbnail = video.get('thumbnail')
+                    duration = video.get('duration')
+                    title = '' if title is None else str(title)
+                    thumbnail = '' if thumbnail is None else str(thumbnail)
+                    duration = '' if duration is None else str(duration)
+                    clean = {
+                        'url': raw_url[:2048],
+                        'title': title[:1024],
+                        'thumbnail': thumbnail[:2048],
+                        'duration': duration[:64],
+                    }
+                    if clean['thumbnail']:
+                        self._allow_thumbnail(clean['thumbnail'])
+                    videos.append(clean)
+                if not videos:
+                    continue
+                sections.append({
+                    'title': str(section.get('title') or '')[:200],
+                    'url': str(section.get('url') or '')[:2048],
+                    'videos': videos,
+                })
+        except Exception as exc:
+            return {
+                'site': site, 'sections': [], 'blocked': False,
+                'error': str(exc)[:200],
+            }
+        return {'site': site, 'sections': sections, 'blocked': False, 'error': ''}
 
     def page(self, site: str, base: str, page: int) -> dict:
         site = self._validate_site(site)

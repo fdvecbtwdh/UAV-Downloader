@@ -60,14 +60,14 @@ _MAX_TAGS = 30
 _MAX_MANIFEST = 4 * 1024 * 1024
 _MAX_SEGMENT = 64 * 1024 * 1024
 
-# Matches URI="..." attributes in HLS tags (EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA,
-# EXT-X-I-FRAME-STREAM-INF, ...).
-_URI_ATTR_RE = re.compile(r'URI="([^"]*)"')
+# Matches URI="..." / URI='...' attributes in HLS tags (EXT-X-KEY, EXT-X-MAP,
+# EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...).
+_URI_ATTR_RE = re.compile(r'''URI=(["'])([^"']*)\1''')
 _DATE_RE = re.compile(r'(?<!\d)(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)')
 _VIEWS_RE = re.compile(r'(?:觀看次數|观看次数)\s*[：:]?\s*([0-9][0-9,\.]*)')
 _BAD_HEADER_RE = re.compile(r'[\r\n\x00-\x1f\x7f]')
 _CONTROL_RE = re.compile(r'[\x00-\x1f\x7f]')
-_RANGE_RE = re.compile(r'bytes=[0-9]{0,20}-[0-9]{0,20}')
+_RANGE_RE = re.compile(r'bytes=(?:[0-9]{1,20}-[0-9]{0,20}|-[0-9]{1,20})')
 
 
 class WatchError(Exception):
@@ -841,13 +841,13 @@ def rewrite_playlist(text, base_url, register):
             output.append(line)
             continue
         if stripped.startswith('#'):
-            if 'URI="' in line:
+            if 'URI=' in line:
                 tag = stripped.lstrip('#').upper()
                 wants_hls = is_master and tag.startswith(
                     ('EXT-X-MEDIA:', 'EXT-X-I-FRAME-STREAM-INF:'))
 
                 def _replace_attribute(match, wants_hls=wants_hls):
-                    raw = html.unescape(match.group(1)).strip()
+                    raw = html.unescape(match.group(2)).strip()
                     if not raw:
                         return match.group(0)
                     try:
@@ -892,18 +892,52 @@ def _open_upstream(url, headers, *, range_header=''):
     request_headers = dict(headers or {})
     if range_header:
         request_headers['Range'] = range_header
-    try:
-        response = session.get(
-            url, headers=request_headers, stream=True,
-            allow_redirects=True, timeout=(10, 30),
-            **config.proxy_request_kwargs())
-    except Exception:
+    current = str(url or '')
+    max_redirects = 5
+    for _ in range(max_redirects + 1):
+        safe_url = _public_https_url(current)
+        if not safe_url:
+            try:
+                session.close()
+            except Exception:
+                pass
+            raise ValueError('Unsafe media destination')
         try:
-            session.close()
+            response = session.get(
+                safe_url, headers=request_headers, stream=True,
+                allow_redirects=False, timeout=(10, 30),
+                **config.proxy_request_kwargs())
+        except Exception:
+            try:
+                session.close()
+            except Exception:
+                pass
+            raise
+        status = int(getattr(response, 'status_code', 0) or 0)
+        if status not in (301, 302, 303, 307, 308):
+            final_url = str(getattr(response, 'url', None) or safe_url)
+            if not _public_https_url(final_url):
+                _close_pair(session, response)
+                raise ValueError('Unsafe media destination')
+            return session, response
+        location = _response_header(response, 'Location')
+        referer = str(getattr(response, 'url', None) or safe_url)
+        try:
+            response.close()
         except Exception:
             pass
-        raise
-    return session, response
+        if not location:
+            try:
+                session.close()
+            except Exception:
+                pass
+            raise ValueError('Invalid media redirect')
+        current = urljoin(referer, location)
+    try:
+        session.close()
+    except Exception:
+        pass
+    raise ValueError('Too many media redirects')
 
 
 def _close_pair(session, response):
@@ -933,14 +967,21 @@ def _response_header(response, name):
         return ''
 
 
+def _safe_header_value(value):
+    text = str(value or '')
+    if _BAD_HEADER_RE.search(text):
+        return ''
+    return text[:512]
+
+
 def _binary_headers(response, kind):
-    content_type = _response_header(response, 'Content-Type')
+    content_type = _safe_header_value(_response_header(response, 'Content-Type'))
     if not content_type:
         content_type = ('video/mp4' if kind == 'mp4'
                         else 'application/octet-stream')
     headers = {'Content-Type': content_type}
     for name in ('Content-Length', 'Content-Range', 'Accept-Ranges'):
-        value = _response_header(response, name)
+        value = _safe_header_value(_response_header(response, name))
         if value:
             headers[name] = value
     return headers
@@ -1222,13 +1263,17 @@ def _fetch_media(session, record, range_header=''):
             raise MediaUpstreamError('Upstream media stream failed') from None
         raw = bytes(payload)
         stripped = _strip_fake_header(raw)
-        body = stripped or raw
-        content_type = _response_header(response, 'Content-Type')
-        if stripped:
-            content_type = 'video/mp2t'
-        elif not content_type:
-            content_type = 'application/octet-stream'
+        upstream_type = _safe_header_value(
+            _response_header(response, 'Content-Type'))
         _close_pair(http_session, response)
+        if stripped:
+            body = stripped
+            content_type = 'video/mp2t'
+        elif raw.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise MediaUpstreamError('SupJav segment could not be decoded')
+        else:
+            body = raw
+            content_type = upstream_type or 'application/octet-stream'
         return MediaResponse(200, {
             'Content-Type': content_type,
             'Content-Length': str(len(body)),

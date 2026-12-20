@@ -319,6 +319,23 @@ def test_rewrite_playlist_master_and_media_uris():
     assert '#EXT-X-KEY:METHOD=AES-128,URI="/tok1"' in out2
 
 
+def test_rewrite_playlist_handles_single_quoted_uri_attributes():
+    seen = []
+
+    def register(url, kind):
+        seen.append((url, kind))
+        return '/tok'
+
+    out = watch.rewrite_playlist(
+        "#EXTM3U\n#EXT-X-MAP:URI='init.mp4'\n#EXT-X-KEY:METHOD=AES-128,URI='k.key'\n",
+        'https://cdn.example/h/media.m3u8', register)
+    assert seen == [
+        ('https://cdn.example/h/init.mp4', 'binary'),
+        ('https://cdn.example/h/k.key', 'binary'),
+    ]
+    assert out.count('URI="/tok"') == 2
+
+
 def test_rewrite_playlist_preserves_query_only_segments():
     seen = []
 
@@ -412,18 +429,37 @@ def test_media_get_mp4_passthrough_with_range(monkeypatch):
 
 
 def test_media_get_ignores_malformed_range(monkeypatch):
-    service = watch.WatchService()
-    session = watch._MediaSession('A' * 16, 'hanime1',
-                                  'https://hanime1.me/watch?v=1', None)
-    token = session.register('https://cdn.example/v.mp4', kind='mp4')
-    service._store_session(session)
-    response = FakeResponse(headers={'Content-Type': 'video/mp4'}, chunks=[b'data'])
-    calls = install_transport(
-        monkeypatch, {'https://cdn.example/v.mp4': response})
-    result = service.media_get(session.sid, token, 'bytes=0-3\r\nX: y')
-    assert b''.join(result.chunks) == b'data'
-    result.close()
-    assert 'Range' not in calls[0][1]['headers']
+    for bad_range in ('bytes=0-3\r\nX: y', 'bytes=-', 'bytes=', 'items=0-1'):
+        service = watch.WatchService()
+        session = watch._MediaSession('A' * 16, 'hanime1',
+                                      'https://hanime1.me/watch?v=1', None)
+        token = session.register('https://cdn.example/v.mp4', kind='mp4')
+        service._store_session(session)
+        response = FakeResponse(
+            headers={'Content-Type': 'video/mp4'}, chunks=[b'data'])
+        calls = install_transport(
+            monkeypatch, {'https://cdn.example/v.mp4': response})
+        result = service.media_get(session.sid, token, bad_range)
+        assert b''.join(result.chunks) == b'data'
+        result.close()
+        assert 'Range' not in calls[0][1]['headers']
+
+
+def test_media_get_accepts_suffix_and_open_ranges(monkeypatch):
+    for good_range in ('bytes=0-', 'bytes=-16', 'bytes=0-1023'):
+        service = watch.WatchService()
+        session = watch._MediaSession('H' * 16, 'hanime1',
+                                      'https://hanime1.me/watch?v=1', None)
+        token = session.register('https://cdn.example/v.mp4', kind='mp4')
+        service._store_session(session)
+        response = FakeResponse(
+            headers={'Content-Type': 'video/mp4'}, chunks=[b'x'])
+        calls = install_transport(
+            monkeypatch, {'https://cdn.example/v.mp4': response})
+        result = service.media_get(session.sid, token, good_range)
+        assert b''.join(result.chunks) == b'x'
+        result.close()
+        assert calls[0][1]['headers']['Range'] == good_range
 
 
 def test_media_get_rewrites_hls_manifest_and_children(monkeypatch):
@@ -489,6 +525,63 @@ def test_media_get_rewrites_hls_manifest_and_children(monkeypatch):
     # Child requests inherit the page Referer used by the manifest.
     for _url, kwargs in calls:
         assert kwargs['headers']['Referer'] == page
+
+
+def test_media_get_follows_only_public_redirects(monkeypatch):
+    service = watch.WatchService()
+    session = watch._MediaSession('R' * 16, 'hanime1', 'https://hanime1.me/watch?v=1', None)
+    token = session.register('https://cdn.example/start', kind='mp4')
+    service._store_session(session)
+    responses = {
+        'https://cdn.example/start': FakeResponse(
+            status=302, headers={'Location': '/final.mp4'}, chunks=[],
+            url='https://cdn.example/start'),
+        'https://cdn.example/final.mp4': FakeResponse(
+            status=200, headers={'Content-Type': 'video/mp4'},
+            chunks=[b'ok'], url='https://cdn.example/final.mp4'),
+    }
+    calls = install_transport(monkeypatch, responses)
+    result = service.media_get(session.sid, token)
+    assert b''.join(result.chunks) == b'ok'
+    result.close()
+    assert [call[0] for call in calls] == [
+        'https://cdn.example/start', 'https://cdn.example/final.mp4']
+    assert calls[0][1]['allow_redirects'] is False
+
+
+def test_media_get_rejects_redirects_to_private_destinations(monkeypatch):
+    for target in ('http://127.0.0.1/secret', 'https://127.0.0.1/secret',
+                   'https://localhost/secret', 'https://10.0.0.5/secret'):
+        service = watch.WatchService()
+        session = watch._MediaSession(
+            'Q' * 16, 'hanime1', 'https://hanime1.me/watch?v=1', None)
+        token = session.register('https://cdn.example/start', kind='mp4')
+        service._store_session(session)
+        responses = {
+            'https://cdn.example/start': FakeResponse(
+                status=302, headers={'Location': target}, chunks=[],
+                url='https://cdn.example/start'),
+        }
+        calls = install_transport(monkeypatch, responses)
+        with pytest.raises(watch.MediaUpstreamError):
+            service.media_get(session.sid, token)
+        assert [call[0] for call in calls] == ['https://cdn.example/start']
+
+
+def test_media_get_rejects_redirect_loop(monkeypatch):
+    service = watch.WatchService()
+    session = watch._MediaSession('L' * 16, 'hanime1', 'https://hanime1.me/watch?v=1', None)
+    token = session.register('https://cdn.example/loop', kind='mp4')
+    service._store_session(session)
+    responses = {
+        'https://cdn.example/loop': FakeResponse(
+            status=302, headers={'Location': '/loop'}, chunks=[],
+            url='https://cdn.example/loop'),
+    }
+    calls = install_transport(monkeypatch, responses)
+    with pytest.raises(watch.MediaUpstreamError):
+        service.media_get(session.sid, token)
+    assert len(calls) == 6
 
 
 def test_media_get_hls_does_not_register_private_child_urls(monkeypatch):
@@ -559,6 +652,36 @@ def test_media_get_supjav_strips_fake_png_header(monkeypatch):
     sent_headers = calls[0][1]['headers']
     assert sent_headers['Referer'] == 'https://embed.example/e/1'
     assert sent_headers['Origin'] == 'https://embed.example'
+
+
+def test_media_get_supjav_fake_header_without_ts_payload_fails(monkeypatch):
+    service = watch.WatchService()
+    session = watch._MediaSession('P' * 16, 'supjav', 'https://supjav.com/1.html', None)
+    token = session.register('https://cdn.example/bad.ts', kind='binary',
+                             transform='supjav')
+    service._store_session(session)
+    response = FakeResponse(
+        headers={'Content-Type': 'image/png'},
+        chunks=[b'\x89PNG\r\n\x1a\n' + b'garbage' * 40],
+        url='https://cdn.example/bad.ts')
+    install_transport(monkeypatch, {'https://cdn.example/bad.ts': response})
+    with pytest.raises(watch.MediaUpstreamError):
+        service.media_get(session.sid, token)
+
+
+def test_media_get_supjav_short_key_is_not_treated_as_png(monkeypatch):
+    service = watch.WatchService()
+    session = watch._MediaSession('K' * 16, 'supjav', 'https://supjav.com/1.html', None)
+    token = session.register('https://cdn.example/k.key', kind='binary',
+                             transform='supjav')
+    service._store_session(session)
+    response = FakeResponse(
+        headers={'Content-Type': 'application/octet-stream'},
+        chunks=[b'0123456789abcdef'], url='https://cdn.example/k.key')
+    install_transport(monkeypatch, {'https://cdn.example/k.key': response})
+    result = service.media_get(session.sid, token)
+    assert b''.join(result.chunks) == b'0123456789abcdef'
+    result.close()
 
 
 def test_media_get_unknown_tokens_raise_not_found():

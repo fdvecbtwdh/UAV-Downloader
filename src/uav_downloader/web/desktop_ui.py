@@ -3035,6 +3035,7 @@ function showWatchView() {
 
 function stopWatchPlayback() {
   if (state.watchHls) {
+    try { if (typeof state.watchHls.detachMedia === "function") state.watchHls.detachMedia(); } catch (_error) {}
     try { state.watchHls.destroy(); } catch (_error) {}
     state.watchHls = null;
   }
@@ -3043,6 +3044,7 @@ function stopWatchPlayback() {
     try { video.pause(); } catch (_error) {}
     video.removeAttribute("src");
     video.removeAttribute("poster");
+    try { video.srcObject = null; } catch (_error) {}
     try { video.load(); } catch (_error) {}
   }
   if (state.watchCoverUrl) {
@@ -3159,10 +3161,15 @@ async function playWatchSource(index) {
   }
   const seq = state.watchSeq;
   if (state.watchHls) {
+    try { if (typeof state.watchHls.detachMedia === "function") state.watchHls.detachMedia(); } catch (_error) {}
     try { state.watchHls.destroy(); } catch (_error) {}
     state.watchHls = null;
   }
   const video = $("watchVideo");
+  try { video.pause(); } catch (_error) {}
+  try { video.srcObject = null; } catch (_error) {}
+  video.removeAttribute("src");
+  try { video.load(); } catch (_error) {}
   const sourceSelect = $("watchSource");
   if (sourceSelect && sourceSelect.value !== String(i)) sourceSelect.value = String(i);
   if (source.kind !== "hls") {

@@ -1,6 +1,7 @@
 """Offline tests for the Clash / mihomo controller integration."""
 from __future__ import annotations
 
+import threading
 from urllib.parse import unquote
 
 import pytest
@@ -373,25 +374,34 @@ class FakeSession:
         pass
 
 
-def test_probe_site_head_get_fallback_and_errors():
+def test_probe_site_browser_get_headers_and_cf_override(monkeypatch):
     session = FakeSession([FakeResponse(200, {'server': 'nginx'})])
-    outcome = clash.probe_site('https://jable.tv/', 7890, 5.0, session=session)
+    outcome = clash.probe_site('https://hanime1.me/', 7890, 5.0, session=session)
     assert outcome == {'state': 'ok', 'status': 200, 'error': ''}
     method, url, kwargs = session.calls[0]
-    assert method == 'HEAD' and url == 'https://jable.tv/'
+    assert method == 'GET' and url == 'https://hanime1.me/'
     assert kwargs['proxies'] == {
         'http': 'http://127.0.0.1:7890', 'https': 'http://127.0.0.1:7890'}
     assert kwargs['headers']['User-Agent'] == clash.BROWSER_UA
     assert kwargs['timeout'] == 5.0 and kwargs['allow_redirects'] is True
+    assert kwargs['stream'] is True
+    assert 'cookies' not in kwargs
 
-    session = FakeSession([
-        FakeResponse(405),
-        FakeResponse(403, {'server': 'cloudflare'}),
-    ])
+    monkeypatch.setattr(
+        'uav_downloader.core.config.get_cf_override',
+        lambda host: {'cookie': 'cookie-value', 'ua': 'OverrideUA'}
+        if host == 'jable.tv' else None)
+    session = FakeSession([FakeResponse(403, {'server': 'cloudflare'})])
+    outcome = clash.probe_site('https://jable.tv/', 7890, 4.0, session=session)
+    assert [call[0] for call in session.calls] == ['GET']
+    assert session.calls[0][2]['headers']['User-Agent'] == 'OverrideUA'
+    assert session.calls[0][2]['cookies'] == {'cf_clearance': 'cookie-value'}
+    assert outcome['state'] == 'blocked' and outcome['status'] == 403
+
+    session = FakeSession([FakeResponse(403, {'server': 'cloudflare'})])
     outcome = clash.probe_site('https://hanime1.me/', 7890, 5.0,
                                session=session)
-    assert [call[0] for call in session.calls] == ['HEAD', 'GET']
-    assert session.calls[1][2].get('stream') is True
+    assert [call[0] for call in session.calls] == ['GET']
     assert outcome['state'] == 'blocked' and outcome['status'] == 403
 
     class Timeout(Exception):
@@ -405,6 +415,58 @@ def test_probe_site_head_get_fallback_and_errors():
     session = FakeSession([ConnectionError('reset')])
     outcome = clash.probe_site('https://jable.tv/', 7890, 5.0, session=session)
     assert outcome['state'] == 'error' and outcome['error'] == 'ConnectionError'
+
+
+def test_probe_candidates_include_allowed_mirrors():
+    assert clash.probe_candidates('https://jable.tv/') == [
+        'https://jable.tv/', 'https://fs1.app/']
+    assert clash.probe_candidates('https://missav.ai/') == [
+        'https://missav.ai/', 'https://missav.ws/', 'https://missav123.com/']
+    assert clash.probe_candidates('https://supjav.com/') == ['https://supjav.com/']
+    assert clash.probe_candidates('https://hanime1.me/') == ['https://hanime1.me/']
+    assert clash.probe_candidates('https://www.jable.tv/') == [
+        'https://www.jable.tv/', 'https://fs1.app/']
+
+
+def test_probe_site_falls_back_to_mirror_after_block(monkeypatch):
+    class DummySession:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    created = []
+    monkeypatch.setattr(
+        clash, '_make_probe_session',
+        lambda: created.append(DummySession()) or created[-1])
+    calls = []
+
+    def fake_once(url, port, timeout_s, *, session, user_agent=clash.BROWSER_UA):
+        calls.append((url, port, timeout_s))
+        if url == 'https://jable.tv/':
+            return {'state': 'blocked', 'status': 403, 'error': 'Cloudflare'}
+        return {'state': 'ok', 'status': 200, 'error': ''}
+
+    monkeypatch.setattr(clash, '_probe_once', fake_once)
+    outcome = clash.probe_site('https://jable.tv/', 7890, 5.0)
+    assert outcome == {'state': 'ok', 'status': 200, 'error': ''}
+    assert calls == [
+        ('https://jable.tv/', 7890, 5.0),
+        ('https://fs1.app/', 7890, clash.MIRROR_PROBE_TIMEOUT_S),
+    ]
+    assert created[0].closed is True
+
+    # Errors/timeouts do not trigger mirror retries (only Cloudflare blocks do).
+    calls.clear()
+    monkeypatch.setattr(
+        clash, '_probe_once',
+        lambda url, port, timeout_s, *, session, user_agent=clash.BROWSER_UA:
+        calls.append(url) or {'state': 'timeout', 'status': None,
+                              'error': 'Timeout'})
+    outcome = clash.probe_site('https://jable.tv/', 7890, 5.0)
+    assert outcome['state'] == 'timeout'
+    assert calls == ['https://jable.tv/']
 
 
 def test_select_group_and_deep_check_matrix():
@@ -457,8 +519,12 @@ def test_select_group_and_deep_check_matrix():
     assert out is results
     assert [body['name'] for _path, body in calls] == [
         'Node A', 'Node C', 'Node X']
-    assert len(probes) == 4
-    assert probes[0] == ('https://jable.tv/', 7890, 5.0)
+    # Only cells that passed the delay pass (and were not already timed out)
+    # are deep-probed; Node C/Hanime1 stays as its original unreachable cell.
+    assert len(probes) == 3
+    assert all(port == 7890 for _url, port, _timeout in probes)
+    assert sorted(round(timeout_s, 2) for _url, _p, timeout_s in probes) == [
+        1.5, 1.5, 1.6]
     assert results['Node A']['JableTV'] == {
         'ok': True, 'delay_ms': 120, 'error': '', 'state': 'ok',
         'status': 200}
@@ -467,9 +533,11 @@ def test_select_group_and_deep_check_matrix():
         'state': 'blocked', 'status': 403}
     assert results['Node B']['JableTV']['state'] == 'unreachable'
     assert results['Node B']['JableTV']['ok'] is False
-    assert results['Node C']['Hanime1']['state'] == 'blocked'
+    assert results['Node C']['Hanime1']['state'] == 'unreachable'
+    assert results['Node C']['Hanime1']['ok'] is False
     assert results['Node C']['JableTV']['state'] == 'ok'
-    assert sum(1 for _n, _s, state in seen if state == 'blocked') == 2
+    assert sum(1 for _n, _s, state in seen if state == 'blocked') == 1
+    assert sum(1 for _n, _s, state in seen) == 3
 
 
 def test_deep_check_matrix_restores_even_on_probe_failure():
@@ -492,3 +560,123 @@ def test_deep_check_matrix_restores_even_on_probe_failure():
     assert out['Node A']['JableTV']['state'] == 'error'
     assert out['Node A']['JableTV']['ok'] is False
     assert out['Node A']['JableTV']['delay_ms'] == 90
+
+
+def test_rule_group_resolution_matches_domain_rules_and_falls_back():
+    rules = [
+        {'type': 'DOMAIN-SUFFIX', 'payload': 'missav.ai',
+         'proxy': '📺 Media'},
+        {'type': 'DOMAIN-REGEX', 'payload': r'^jable\.tv$', 'proxy': 'Jable'},
+        {'type': 'DOMAIN-KEYWORD', 'payload': 'huangguo', 'proxy': 'HG'},
+        {'type': 'MATCH', 'proxy': '🚀 节点选择'},
+    ]
+    assert clash.rule_group_for_url(
+        rules, 'https://missav.ai/', 'default') == '📺 Media'
+    assert clash.rule_group_for_url(
+        rules, 'https://jable.tv/', 'default') == 'Jable'
+    assert clash.rule_group_for_url(
+        rules, 'https://www.huangguoai.com/', 'default') == 'HG'
+    assert clash.rule_group_for_url(
+        rules, 'https://hanime1.me/', 'default') == '🚀 节点选择'
+    assert clash.rule_group_for_url(
+        [{'proxy': 'legacy'}], 'https://hanime1.me/', 'default') == 'default'
+    groups = clash.resolve_site_groups(
+        PROXIES, rules,
+        [('MissAV', 'https://missav.ai/'), ('Hanime1', 'https://hanime1.me/')],
+        '🚀 节点选择')
+    assert groups == {'MissAV': '📺 Media', 'Hanime1': '🚀 节点选择'}
+
+
+def test_deep_check_switches_extra_route_selector_groups_and_skips_others():
+    calls = []
+    probe_calls = []
+
+    class FakeClient:
+        def put_json(self, path, body):
+            calls.append((unquote(path), body['name']))
+            return {}
+
+    proxies = {
+        'Main': {'type': 'Selector', 'now': 'Node A',
+                 'all': ['Node A', 'Node B', 'Node C']},
+        'Jable': {'type': 'Selector', 'now': 'Node B',
+                  'all': ['Node A', 'Node B']},
+        'Auto': {'type': 'URLTest', 'now': 'Node A',
+                 'all': ['Node A', 'Node B']},
+        'Node A': {'type': 'Vless'},
+        'Node B': {'type': 'Tuic'},
+        'Node C': {'type': 'Vless'},
+    }
+    sites = [('JableTV', 'https://jable.tv/'),
+             ('MissAV', 'https://missav.ai/')]
+    results = {
+        node: {
+            'JableTV': {'ok': True, 'delay_ms': 100, 'error': ''},
+            'MissAV': {'ok': True, 'delay_ms': 100, 'error': ''},
+        }
+        for node in ('Node A', 'Node B', 'Node C')
+    }
+
+    def fake_probe(url, port, timeout_s):
+        probe_calls.append(url)
+        return {'state': 'ok', 'status': 200, 'error': ''}
+
+    out = clash.deep_check_matrix(
+        FakeClient(), 'Main', ['Node A', 'Node B', 'Node C'], sites,
+        results, port=7890, timeout_ms=5000, probe=fake_probe,
+        original_now='Node A',
+        site_groups={'JableTV': 'Jable', 'MissAV': 'Auto'},
+        proxies=proxies)
+    # Jable routes through a second Selector group; MissAV's URLTest group
+    # cannot be forced to a node, so those cells are marked skipped.
+    assert [name for _path, name in calls] == [
+        'Node A', 'Node A', 'Node B', 'Node B', 'Node C', 'Node B', 'Node A']
+    assert all(path.startswith('/proxies/') for path, _name in calls)
+    assert probe_calls.count('https://jable.tv/') == 2
+    assert 'https://missav.ai/' not in probe_calls
+    for node in ('Node A', 'Node B', 'Node C'):
+        cell = out[node]['MissAV']
+        assert cell['state'] == 'skipped' and cell['ok'] is False
+        assert 'non-selectable' in cell['error']
+        assert cell['delay_ms'] == 100
+    assert out['Node C']['JableTV']['state'] == 'skipped'
+    assert out['Node A']['JableTV']['state'] == 'ok'
+    assert out['Node B']['JableTV']['state'] == 'ok'
+
+
+def test_deep_check_probes_sites_in_parallel_after_node_switch():
+    class FakeClient:
+        def put_json(self, path, body):
+            return {}
+
+    barrier = threading.Barrier(2)
+
+    def fake_probe(url, port, timeout_s):
+        try:
+            barrier.wait(timeout=2.0)
+        except threading.BrokenBarrierError:
+            return {'state': 'error', 'status': None, 'error': 'serial'}
+        return {'state': 'ok', 'status': 200, 'error': ''}
+
+    results = {
+        'Node A': {
+            'JableTV': {'ok': True, 'delay_ms': 100, 'error': ''},
+            'MissAV': {'ok': True, 'delay_ms': 100, 'error': ''},
+        }
+    }
+    out = clash.deep_check_matrix(
+        FakeClient(), 'Main', ['Node A'],
+        [('JableTV', 'https://jable.tv/'), ('MissAV', 'https://missav.ai/')],
+        results, port=7890, timeout_ms=5000, probe=fake_probe,
+        original_now='Node A')
+    assert out['Node A']['JableTV']['state'] == 'ok'
+    assert out['Node A']['MissAV']['state'] == 'ok'
+
+
+def test_deep_probe_timeout_is_adaptive_and_bounded():
+    assert clash.deep_probe_timeout(5000, {'delay_ms': 90}) == 1.5
+    assert clash.deep_probe_timeout(5000, {'delay_ms': 340}) == pytest.approx(2.02)
+    assert clash.deep_probe_timeout(5000, {'delay_ms': 4000}) == 3.0
+    assert clash.deep_probe_timeout(1000, {'delay_ms': 2000}) == 2.0
+    assert clash.deep_probe_timeout(1000, {}) == 2.0
+    assert clash.deep_probe_timeout('bad', {'delay_ms': None}) == 3.0

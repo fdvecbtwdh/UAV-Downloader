@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urlsplit, urlunsplit
+
+from uav_downloader.core import config
 
 DEFAULT_CONTROLLER = '127.0.0.1:9090'
 DEFAULT_TIMEOUT_MS = 5000
@@ -42,6 +46,11 @@ DEFAULT_SITES = (
     ('Hanime1', 'https://hanime1.me/'),
     ('Huangguo', 'https://huangguoai.com/'),
 )
+PROBE_MAX_WORKERS = 5
+MIRROR_PROBE_LIMIT = 3
+MIRROR_PROBE_TIMEOUT_S = 2.0
+DEEP_TIMEOUT_MIN_S = 1.5
+DEEP_TIMEOUT_MAX_S = 3.0
 _PIPE_ROOT = '\\\\.\\pipe'
 _PIPE_LOCKS = {}
 _PIPE_LOCKS_GUARD = threading.Lock()
@@ -502,52 +511,173 @@ def classify_response(status, headers) -> dict:
             'error': f'HTTP {status}' if status else 'Invalid response'}
 
 
-def probe_site(url: str, port: int, timeout_s: float, *, session=None,
-               user_agent: str = BROWSER_UA) -> dict:
-    """Send one real HTTP request through the currently selected node.
+def _mirror_hosts_for(host: str) -> list:
+    host = str(host or '').strip().lower().rstrip('.')
+    if host.startswith('www.'):
+        host = host[4:]
+    mirrors = getattr(config, 'MIRRORS', {}) or {}
+    for hosts in mirrors.values():
+        normalized = [
+            str(item).strip().lower().rstrip('.')
+            for item in (hosts or [])
+            if str(item).strip()
+        ]
+        if host in normalized:
+            return normalized
+    return []
 
-    Uses HEAD (headers only, negligible traffic) and falls back to a
-    streaming GET that is closed without reading the body when HEAD is
-    rejected.  Never raises.
-    """
+
+def probe_candidates(url: str, limit: int = MIRROR_PROBE_LIMIT) -> list:
+    """Return the homepage plus allowed mirror hosts for the same path."""
+    raw = str(url or '')
     try:
-        import requests
+        parsed = urlsplit(raw)
+    except ValueError:
+        return [raw]
+    host = (parsed.hostname or '').strip().lower().rstrip('.')
+    hosts = _mirror_hosts_for(host)
+    candidates = [raw]
+    try:
+        max_items = max(1, int(limit))
+    except (TypeError, ValueError):
+        max_items = MIRROR_PROBE_LIMIT
+    for alternate in hosts:
+        if not alternate:
+            continue
+        if alternate in {host, 'www.' + host} or 'www.' + alternate == host:
+            continue
+        candidate = urlunsplit((
+            parsed.scheme or 'https', alternate, parsed.path or '/',
+            parsed.query, ''))
+        if candidate not in candidates:
+            candidates.append(candidate)
+        if len(candidates) >= max_items:
+            break
+    return candidates
+
+
+def _cf_override_for_url(url: str):
+    getter = getattr(config, 'get_cf_override', None)
+    if not callable(getter):
+        return None
+    try:
+        host = (urlsplit(str(url or '')).hostname or '').strip().lower().rstrip('.')
+    except ValueError:
+        return None
+    if not host:
+        return None
+    try:
+        override = getter(host)
+        if not override and host.startswith('www.'):
+            override = getter(host[4:])
     except Exception:
-        return {'state': 'error', 'status': None, 'error': 'requests unavailable'}
+        return None
+    if isinstance(override, dict) and override:
+        return override
+    return None
+
+
+def _make_probe_session():
+    """Prefer a Chrome-impersonating session, falling back to requests."""
+    try:
+        from curl_cffi import requests as cffi_requests
+        return cffi_requests.Session(impersonate='chrome')
+    except Exception:
+        pass
+    import requests
+    session = requests.Session()
+    try:
+        session.trust_env = False
+    except Exception:
+        pass
+    return session
+
+
+def _probe_once(url, port, timeout_s, *, session, user_agent=BROWSER_UA):
     proxies = {
         'http': f'http://127.0.0.1:{int(port)}',
         'https': f'http://127.0.0.1:{int(port)}',
     }
-    own = session is None
-    if own:
-        session = requests.Session()
-        session.trust_env = False
-    headers = {'User-Agent': user_agent}
+    override = _cf_override_for_url(url)
+    ua = user_agent
+    cookies = None
+    if override:
+        if isinstance(override.get('ua'), str) and override['ua'].strip():
+            ua = override['ua'].strip()
+        cookie = override.get('cookie')
+        if isinstance(cookie, str) and cookie:
+            cookies = {'cf_clearance': cookie}
+    headers = {
+        'User-Agent': ua,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    }
+    kwargs = {
+        'proxies': proxies,
+        'timeout': timeout_s,
+        'allow_redirects': True,
+        'headers': headers,
+        'stream': True,
+    }
+    if cookies:
+        kwargs['cookies'] = cookies
     try:
-        response = session.request(
-            'HEAD', url, proxies=proxies, timeout=timeout_s,
-            allow_redirects=True, headers=headers)
+        response = session.request('GET', url, **kwargs)
         status = getattr(response, 'status_code', 0)
         response_headers = getattr(response, 'headers', {})
         try:
             response.close()
         except Exception:
             pass
-        if int(status or 0) in (405, 501):
-            response = session.request(
-                'GET', url, proxies=proxies, timeout=timeout_s,
-                allow_redirects=True, headers=headers, stream=True)
-            status = getattr(response, 'status_code', 0)
-            response_headers = getattr(response, 'headers', {})
-            try:
-                response.close()
-            except Exception:
-                pass
         return classify_response(status, response_headers)
     except Exception as exc:
         name = type(exc).__name__
         state = 'timeout' if 'timeout' in name.lower() else 'error'
         return {'state': state, 'status': None, 'error': name[:120]}
+
+
+def probe_site(url: str, port: int, timeout_s: float, *, session=None,
+               user_agent: str = BROWSER_UA) -> dict:
+    """Send a browser-like GET through the currently selected node.
+
+    Uses Chrome TLS impersonation when curl_cffi is available, applies any
+    saved Cloudflare override for the host, and treats a site as reachable
+    when its primary homepage or an allowed mirror answers with a non-blocked
+    response.  Never raises.
+    """
+    own = session is None
+    if own:
+        try:
+            session = _make_probe_session()
+        except Exception as exc:
+            return {'state': 'error', 'status': None,
+                    'error': type(exc).__name__}
+    try:
+        candidates = probe_candidates(url) if own else [str(url)]
+        primary = None
+        for index, candidate in enumerate(candidates):
+            effective_timeout = timeout_s
+            if index > 0:
+                try:
+                    effective_timeout = min(
+                        float(timeout_s), MIRROR_PROBE_TIMEOUT_S)
+                except (TypeError, ValueError):
+                    effective_timeout = MIRROR_PROBE_TIMEOUT_S
+            outcome = _probe_once(
+                candidate, port, effective_timeout,
+                session=session, user_agent=user_agent)
+            if primary is None:
+                primary = outcome
+            if isinstance(outcome, dict) and outcome.get('state') == 'ok':
+                return outcome
+            if index == 0 and not (
+                    isinstance(primary, dict)
+                    and primary.get('state') == 'blocked'):
+                break
+        if isinstance(primary, dict):
+            return primary
+        return {'state': 'error', 'status': None,
+                'error': 'invalid probe result'}
     finally:
         if own:
             try:
@@ -562,43 +692,192 @@ def select_group(client, group: str, name: str) -> None:
     client.put_json(path, {'name': str(name)})
 
 
+def _normalized_rule_type(value) -> str:
+    return ''.join(ch for ch in str(value or '').lower() if ch.isalnum())
+
+
+def rule_group_for_url(rules, url: str, default: str = '') -> str:
+    """Best-effort domain-rule match; falls back to *default* if unknown."""
+    try:
+        host = (urlsplit(str(url or '')).hostname or '').strip().lower().rstrip('.')
+    except ValueError:
+        return default
+    if not host:
+        return default
+    for rule in rules or ():
+        if not isinstance(rule, dict):
+            continue
+        kind = _normalized_rule_type(rule.get('type'))
+        payload = str(rule.get('payload') or '').strip().lower()
+        target = rule.get('proxy')
+        if not isinstance(target, str) or not target:
+            continue
+        if kind == 'domain':
+            if host == payload:
+                return target
+        elif kind == 'domainsuffix':
+            if payload and (host == payload or host.endswith('.' + payload)):
+                return target
+        elif kind == 'domainkeyword':
+            if payload and payload in host:
+                return target
+        elif kind == 'domainregex':
+            try:
+                if payload and re.search(payload, host):
+                    return target
+            except re.error:
+                continue
+        elif kind in ('match', 'final'):
+            return target
+    return default
+
+
+def resolve_site_groups(proxies, rules, sites, default_group: str = '') -> dict:
+    """Map each site key to the proxy group its domain rules route to."""
+    result = {}
+    for site, url in sites:
+        target = rule_group_for_url(rules, url, default_group)
+        result[str(site)] = target or str(default_group or '')
+    return result
+
+
+def deep_probe_timeout(timeout_ms, base) -> float:
+    """Adaptive GET timeout for one deep cell from its phase-A delay."""
+    try:
+        configured = max(2.0, min(15.0, float(timeout_ms) / 1000.0))
+    except (TypeError, ValueError):
+        configured = 5.0
+    cap = min(configured, DEEP_TIMEOUT_MAX_S)
+    delay = base.get('delay_ms') if isinstance(base, dict) else None
+    if (isinstance(delay, (int, float)) and not isinstance(delay, bool)
+            and delay > 0):
+        scaled = float(delay) / 1000.0 * 3.0 + 1.0
+        return max(DEEP_TIMEOUT_MIN_S, min(cap, scaled))
+    return max(DEEP_TIMEOUT_MIN_S, cap)
+
+
+def _run_probe(probe, url, port, timeout_s):
+    try:
+        outcome = probe(url, port, timeout_s)
+    except Exception as exc:
+        outcome = {'state': 'error', 'status': None,
+                   'error': type(exc).__name__}
+    if not isinstance(outcome, dict):
+        outcome = {'state': 'error', 'status': None,
+                   'error': 'invalid probe result'}
+    return outcome
+
+
+def _deep_cell(base, outcome) -> dict:
+    base = base if isinstance(base, dict) else {}
+    state = str(outcome.get('state') or 'error')
+    ok = state == 'ok'
+    return {
+        'ok': ok,
+        'delay_ms': base.get('delay_ms'),
+        'error': '' if ok else str(outcome.get('error') or '')[:120],
+        'state': state,
+        'status': outcome.get('status'),
+    }
+
+
 def deep_check_matrix(client, group: str, nodes, sites, results, *,
                       port: int, timeout_ms: int, on_cell=None,
-                      probe=None, original_now: str = '') -> dict:
+                      probe=None, original_now: str = '',
+                      site_groups=None, proxies=None) -> dict:
     """Strict availability pass: temporarily switch the group per node.
 
     For every node that passed the delay pass, the group selection is moved
-    to that node and one tiny real request per site is made through Clash's
-    local HTTP port; Cloudflare challenges and HTTP errors are recorded in
-    the cell's ``state``/``status`` fields.  The original selection is
-    restored at the end.  Only headers are transferred (HEAD requests).
+    to that node and one tiny browser-like GET per site is made through
+    Clash's local HTTP port.  Sites whose phase-A delay already failed are
+    left untouched, and the sites that remain are probed concurrently after
+    each node switch.  When a site's rules route through a different Selector
+    group, that group is switched with the node (and restored afterwards);
+    non-selectable routes are recorded as ``skipped`` instead of pretending
+    the node blocked the site.  The original selections are restored at the
+    end.  Only response headers are transferred.
     """
     probe = probe or probe_site
     pairs = [(str(site), str(url)) for site, url in sites]
-    timeout_s = max(2.0, min(15.0, float(timeout_ms) / 1000.0))
     node_names = [str(node) for node in nodes]
     reachable = [
         node for node in node_names
         if any(results.get(node, {}).get(site, {}).get('ok')
                for site, _url in pairs)
     ]
+    group_name = str(group)
+    groups = group_map(proxies) if isinstance(proxies, dict) else {}
+    route_groups = {}
+    for site, _url in pairs:
+        target = (site_groups or {}).get(site) if isinstance(site_groups, dict) else None
+        if not isinstance(target, str) or not target:
+            target = group_name
+        route_groups[site] = target
+
+    extra_groups = []
+    for site, _url in pairs:
+        target = route_groups[site]
+        if target == group_name or target in extra_groups:
+            continue
+        data = groups.get(target)
+        if isinstance(data, dict) and str(data.get('type') or '') == 'Selector':
+            extra_groups.append(target)
+    original_extra = {}
+    for extra in extra_groups:
+        data = groups.get(extra)
+        original_extra[extra] = (
+            str(data.get('now') or '') if isinstance(data, dict) else '')
+
+    switched_extra = set()
+    pool = ThreadPoolExecutor(max_workers=min(
+        PROBE_MAX_WORKERS, max(1, len(pairs))))
     try:
         for node in reachable:
+            forceable = {}
+            node_extra = []
+            for site, _url in pairs:
+                target = route_groups[site]
+                if target == group_name:
+                    forceable[site] = True
+                elif target in extra_groups:
+                    data = groups.get(target) or {}
+                    members = data.get('all') if isinstance(data.get('all'), list) else []
+                    if node in members:
+                        forceable[site] = True
+                        if target not in node_extra:
+                            node_extra.append(target)
+                    else:
+                        forceable[site] = False
+                else:
+                    forceable[site] = False
             select_group(client, group, node)
+            failed_extra = set()
+            for extra in node_extra:
+                try:
+                    select_group(client, extra, node)
+                    switched_extra.add(extra)
+                except Exception:
+                    failed_extra.add(extra)
+            pending = []
+            skipped = []
             for site, url in pairs:
                 base = results.get(node, {}).get(site, {})
-                outcome = probe(url, port, timeout_s)
-                if not isinstance(outcome, dict):
-                    outcome = {'state': 'error', 'status': None,
-                               'error': 'invalid probe result'}
-                state = str(outcome.get('state') or 'error')
-                ok = state == 'ok'
+                if not isinstance(base, dict) or not base.get('ok'):
+                    continue
+                target = route_groups[site]
+                if not forceable.get(site, True) or target in failed_extra:
+                    skipped.append(site)
+                else:
+                    pending.append((site, url, base))
+            for site in skipped:
+                base = results.get(node, {}).get(site, {})
                 cell = {
-                    'ok': ok,
-                    'delay_ms': base.get('delay_ms'),
-                    'error': '' if ok else str(outcome.get('error') or '')[:120],
-                    'state': state,
-                    'status': outcome.get('status'),
+                    'ok': False,
+                    'delay_ms': (base.get('delay_ms')
+                                 if isinstance(base, dict) else None),
+                    'error': 'Rules route this site through a non-selectable group',
+                    'state': 'skipped',
+                    'status': None,
                 }
                 results.setdefault(node, {})[site] = cell
                 if on_cell is not None:
@@ -606,7 +885,40 @@ def deep_check_matrix(client, group: str, nodes, sites, results, *,
                         on_cell(node, site, cell)
                     except Exception:
                         pass
+            if not pending:
+                continue
+            futures = {}
+            for site, url, base in pending:
+                probe_timeout = deep_probe_timeout(timeout_ms, base)
+                future = pool.submit(
+                    _run_probe, probe, url, port, probe_timeout)
+                futures[future] = (site, base)
+            for future in as_completed(futures):
+                site, base = futures[future]
+                try:
+                    outcome = future.result()
+                except Exception:
+                    outcome = {'state': 'error', 'status': None,
+                               'error': 'probe failed'}
+                cell = _deep_cell(base, outcome)
+                results.setdefault(node, {})[site] = cell
+                if on_cell is not None:
+                    try:
+                        on_cell(node, site, cell)
+                    except Exception:
+                        pass
     finally:
+        try:
+            pool.shutdown(wait=True)
+        except Exception:
+            pass
+        for extra in [name for name in extra_groups if name in switched_extra]:
+            now = original_extra.get(extra)
+            if now:
+                try:
+                    select_group(client, extra, now)
+                except Exception:
+                    pass
         if original_now:
             try:
                 select_group(client, group, original_now)
@@ -694,6 +1006,9 @@ __all__ = [
     'BROWSER_UA', 'normalize_pipe_name', 'discover_pipe', 'probe',
     'group_map', 'group_nodes', 'pick_group', 'groups_summary',
     'delay_test', 'group_delay', 'run_matrix', 'controller_config',
-    'proxy_port', 'classify_response', 'probe_site', 'select_group',
-    'deep_check_matrix',
+    'proxy_port', 'classify_response', 'probe_candidates', 'probe_site',
+    'rule_group_for_url', 'resolve_site_groups', 'deep_probe_timeout',
+    'select_group', 'deep_check_matrix', 'PROBE_MAX_WORKERS',
+    'MIRROR_PROBE_LIMIT', 'MIRROR_PROBE_TIMEOUT_S',
+    'DEEP_TIMEOUT_MIN_S', 'DEEP_TIMEOUT_MAX_S',
 ]

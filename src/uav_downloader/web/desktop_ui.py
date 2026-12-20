@@ -419,6 +419,7 @@ input[type="checkbox"]{width:auto;margin:0;padding:0;accent-color:var(--accent)}
 .clash-ok{color:var(--ok)}
 .clash-warn{color:var(--warn)}
 .clash-fail{color:var(--danger)}
+.clash-skip{color:var(--muted)}
 .clash-sortable{cursor:pointer;user-select:none}
 .clash-sortable:hover{color:var(--text)}
 .hint{font-size:.82rem;color:var(--muted);margin:0}
@@ -624,8 +625,8 @@ const I18N = {
     "clashRefresh": "Refresh groups", "clashTest": "Test all nodes × sites", "clashNode": "Node",
     "clashConnected": "Clash controller: {transport} · {endpoint} ({version}) · group {group} ({count} nodes)",
     "clashUnavailable": "Cannot reach the Clash controller. Make sure Clash is running and check the controller settings.",
-    "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {blocked} blocked, {failed} unavailable ({total} checks)",
-    "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashBlockedCell": "blocked",
+    "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {blocked} blocked, {skipped} not tested, {failed} unavailable ({total} checks)",
+    "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashBlockedCell": "blocked", "clashSkippedCell": "not tested",
     "clashSaved": "Clash settings saved", "clashDisabled": "Clash integration is off.",
     "clashEnabledLabel": "Enable Clash integration",
     "clashDeepLabel": "Real connectivity check (Cloudflare) — temporarily switches the active node while testing",
@@ -709,8 +710,8 @@ const I18N = {
     "clashRefresh": "刷新分组", "clashTest": "测试全部节点 × 站点", "clashNode": "节点",
     "clashConnected": "Clash 控制接口：{transport} · {endpoint}（{version}）· 分组 {group}（{count} 个节点）",
     "clashUnavailable": "无法连接 Clash 控制接口，请确认 Clash 正在运行并检查控制器设置。",
-    "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{blocked} 个被拦截，{failed} 个不可用（共 {total} 项）",
-    "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashBlockedCell": "被拦截",
+    "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{blocked} 个被拦截，{skipped} 个未测，{failed} 个不可用（共 {total} 项）",
+    "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashBlockedCell": "被拦截", "clashSkippedCell": "未测",
     "clashSaved": "Clash 设置已保存", "clashDisabled": "Clash 功能已关闭。",
     "clashEnabledLabel": "启用 Clash 功能",
     "clashDeepLabel": "实际连通性检测（Cloudflare）——测试时会临时切换当前节点",
@@ -2652,6 +2653,7 @@ function renderClashResults() {
   let ok = 0;
   let blocked = 0;
   let failed = 0;
+  let skipped = 0;
   for (const node of nodes) {
     const cells = results[node] && typeof results[node] === "object" ? results[node] : {};
     for (const site of sites) {
@@ -2659,12 +2661,13 @@ function renderClashResults() {
       if (!cell || typeof cell !== "object") continue;
       if (cell.ok === true) ok++;
       else if (cell.state === "blocked") blocked++;
+      else if (cell.state === "skipped") skipped++;
       else failed++;
     }
   }
   if (job.state === "running") setText(progress, t("clashProgress", {done: Number(job.done) || 0, total: Number(job.total) || 0}));
   else if (job.state === "error") setText(progress, t("clashFailed", {error: typeof job.error === "string" ? job.error : ""}));
-  else if (job.state === "done") setText(progress, t("clashDone", {ok, blocked, failed, total: Number(job.total) || (ok + blocked + failed)}));
+  else if (job.state === "done") setText(progress, t("clashDone", {ok, blocked, skipped, failed, total: Number(job.total) || (ok + blocked + skipped + failed)}));
   else setText(progress, "");
   if (!sites.length || !nodes.length) {
     container.replaceChildren();
@@ -2691,6 +2694,7 @@ function renderClashResults() {
       if (cell && typeof cell === "object") {
         if (cell.ok === true) { text = Math.round(Number(cell.delay_ms) || 0) + " ms"; cls = "clash-ok"; }
         else if (cell.state === "blocked") { text = t("clashBlockedCell"); cls = "clash-warn"; }
+        else if (cell.state === "skipped") { text = t("clashSkippedCell"); cls = "clash-skip"; }
         else { text = t("clashFailCell"); cls = "clash-fail"; }
       }
       const td = el("td", cls, text);

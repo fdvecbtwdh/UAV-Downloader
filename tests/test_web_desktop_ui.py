@@ -457,11 +457,14 @@ def test_clash_panel_wired():
             'clashTest', 'clashNode', 'clashConnected', 'clashUnavailable',
             'clashProgress', 'clashDone', 'clashFailed', 'clashFailCell',
             'clashSaved', 'clashResultsLabel', 'clashDisabled',
-            'clashEnabledLabel', 'clashDeepLabel', 'clashBlockedCell'):
+            'clashEnabledLabel', 'clashDeepLabel', 'clashBlockedCell',
+            'clashSkippedCell'):
         assert tables['en'].get(key), key
         assert tables['zh'].get(key), key
     assert '{blocked}' in tables['en']['clashDone']
     assert '{blocked}' in tables['zh']['clashDone']
+    assert '{skipped}' in tables['en']['clashDone']
+    assert '{skipped}' in tables['zh']['clashDone']
     assert '无法连接 Clash 控制接口' in tables['zh']['clashUnavailable']
     assert 'Clash 控制接口' in tables['zh']['clashConnected']
     for marker in (
@@ -498,6 +501,9 @@ def test_clash_panel_wired():
         '"clash-warn"',
         't("clashBlockedCell")',
         'cell.state === "blocked"',
+        't("clashSkippedCell")',
+        'cell.state === "skipped"',
+        '"clash-skip"',
         't("clashDisabled")',
         'info.enabled === false',
         'clash_enabled: $("clashEnabled").checked',
@@ -510,7 +516,7 @@ def test_clash_panel_wired():
         assert needle in JS, needle
     assert ('.clash-table{' in CSS and '.clash-ok{' in CSS and
             '.clash-fail{' in CSS and '.clash-warn{' in CSS and
-            '.clash-sortable{' in CSS)
+            '.clash-skip{' in CSS and '.clash-sortable{' in CSS)
     render_src = JS.split('function renderClashResults() {', 1)[1].split('\n}', 1)[0]
     assert 'el("table", "clash-table")' in render_src
     assert 'createElement("thead")' in render_src

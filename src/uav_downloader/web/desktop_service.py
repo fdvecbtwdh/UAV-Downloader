@@ -284,6 +284,7 @@ class DesktopService:
         self._thumb_order: collections.deque = collections.deque()
         self._clash_lock = threading.Lock()
         self._clash_job = None
+        self._clash_info_cache = None
         self._watch = watch_module.WatchService()
 
         try:
@@ -573,7 +574,7 @@ class DesktopService:
                 'error': job.get('error', ''),
             }
 
-    def _clash_info(self) -> dict:
+    def _clash_info_context(self) -> tuple:
         enabled = self._pref(
             config.get_clash_enabled, config.DEFAULT_CLASH_ENABLED, bool)
         info = {
@@ -592,11 +593,15 @@ class DesktopService:
             ],
             'error': '',
         }
+        proxies = {}
+        rules = []
         if not enabled:
-            return info
+            return info, proxies, rules
         try:
             client = self._clash_client()
             version, proxies, rules = clash_module.probe(client)
+            proxies = proxies if isinstance(proxies, dict) else {}
+            rules = rules if isinstance(rules, list) else []
             groups, selected = clash_module.groups_summary(
                 proxies, rules,
                 self._pref(config.get_clash_group, '', str))
@@ -619,19 +624,36 @@ class DesktopService:
             })
         except Exception as exc:
             info['error'] = str(exc) or type(exc).__name__
-        return info
+            proxies, rules = {}, []
+        return info, proxies, rules
+
+    def _clash_info(self) -> dict:
+        return self._clash_info_context()[0]
 
     def clash_status(self) -> dict:
-        return {'info': self._clash_info(), 'job': self._clash_job_snapshot()}
+        with self._clash_lock:
+            job = self._clash_job
+            running = isinstance(job, dict) and job.get('state') == 'running'
+            cached = self._clash_info_cache if running else None
+            if not running:
+                self._clash_info_cache = None
+        if cached is not None:
+            info = cached
+        else:
+            info = self._clash_info()
+        return {'info': info, 'job': self._clash_job_snapshot()}
 
     def clash_test(self) -> dict:
-        info = self._clash_info()
         with self._clash_lock:
             running = (
                 isinstance(self._clash_job, dict) and
                 self._clash_job.get('state') == 'running')
-        if (running or not info['enabled'] or not info['available'] or
-                not info['nodes']):
+            cached = self._clash_info_cache if running else None
+        if running:
+            info = cached if cached is not None else self._clash_info()
+            return {'info': info, 'job': self._clash_job_snapshot()}
+        info, proxies, rules = self._clash_info_context()
+        if not info['enabled'] or not info['available'] or not info['nodes']:
             return {'info': info, 'job': self._clash_job_snapshot()}
         timeout_ms = self._pref(
             config.get_clash_timeout_ms, config.DEFAULT_CLASH_TIMEOUT_MS, int)
@@ -650,6 +672,8 @@ class DesktopService:
             except Exception:
                 port = 0
         sites = [(s['key'], s['url']) for s in info['sites']]
+        site_groups = clash_module.resolve_site_groups(
+            proxies, rules, sites, info.get('group') or '')
         job = {
             'state': 'running',
             'started_at': time.time(),
@@ -664,6 +688,7 @@ class DesktopService:
         }
         with self._clash_lock:
             self._clash_job = job
+            self._clash_info_cache = info
 
         def on_cell(node, site, outcome):
             with self._clash_lock:
@@ -682,15 +707,26 @@ class DesktopService:
                         if any(results.get(node, {}).get(site_key, {}).get('ok')
                                for site_key, _url in sites)
                     ]
+                    planned = 0
+                    for node in info['nodes']:
+                        row = results.get(node, {})
+                        if any(
+                                isinstance(row.get(site_key), dict)
+                                and row.get(site_key, {}).get('ok')
+                                for site_key, _url in sites):
+                            planned += sum(
+                                1 for site_key, _url in sites
+                                if isinstance(row.get(site_key), dict)
+                                and row.get(site_key, {}).get('ok'))
                     with self._clash_lock:
-                        job['total'] = job['done'] + (
-                            len(reachable) * len(sites))
+                        job['total'] = job['done'] + planned
                     if reachable:
                         clash_module.deep_check_matrix(
                             client, info['group'], info['nodes'], sites,
                             results, port=port, timeout_ms=timeout_ms,
                             on_cell=on_cell,
-                            original_now=info.get('group_now') or '')
+                            original_now=info.get('group_now') or '',
+                            site_groups=site_groups, proxies=proxies)
                 with self._clash_lock:
                     job['state'] = 'done'
                     job['done'] = job['total']

@@ -2866,13 +2866,15 @@ def test_clash_deep_check_route_switches_and_restores_node(
             break
         time.sleep(0.05)
     assert job is not None and job['state'] == 'done', job
-    assert job['total'] == 20 and job['done'] == 20
+    assert job['total'] == 12 and job['done'] == 12
     ok_cell = job['results']['Node A']['JableTV']
     assert ok_cell == {'ok': True, 'delay_ms': 120, 'error': '',
                        'state': 'ok', 'status': 200}
+    # Only JableTV passed the delay pass for these nodes, so the other sites
+    # keep their phase-A timeout cell and are not probed again.
     blocked = job['results']['Node A']['MissAV']
-    assert blocked == {'ok': False, 'delay_ms': None, 'error': 'Cloudflare',
-                       'state': 'blocked', 'status': 403}
+    assert blocked == {'ok': False, 'delay_ms': None, 'error': 'Timeout',
+                       'state': 'unreachable', 'status': None}
     assert job['results']['Node B']['JableTV']['ok'] is True
     assert job['results']['Node B']['JableTV']['delay_ms'] == 340
 
@@ -2880,8 +2882,77 @@ def test_clash_deep_check_route_switches_and_restores_node(
     assert names == ['Node A', 'Node B', 'Node A']
     assert all(path.startswith('/proxies/') and '%F0%9F%9A%80' in path
                for path, _body in FakeDeepClashClient.put_calls)
-    assert len(probed) == 10
-    assert probed[0][1:] == (7890, 5.0)
+    assert len(probed) == 2
+    assert all(url == 'https://jable.tv/' for url, _port, _timeout in probed)
+    assert all(port == 7890 for _url, port, _timeout in probed)
+    assert all(1.5 <= timeout_s <= 3.0
+               for _url, _port, timeout_s in probed)
+
+
+def test_clash_status_uses_cached_info_while_job_runs(
+        service_factory, server_factory, monkeypatch):
+    FakeDeepClashClient.instances = []
+    FakeDeepClashClient.put_calls = []
+    release = threading.Event()
+    probe_started = threading.Event()
+    info_calls = []
+
+    class CountingClashClient(FakeDeepClashClient):
+        def version(self):
+            info_calls.append('version')
+            return {'version': 'v1.19.34'}
+
+        def proxies(self):
+            info_calls.append('proxies')
+            return super().proxies()
+
+        def rules(self):
+            info_calls.append('rules')
+            return super().rules()
+
+    monkeypatch.setattr(
+        desktop_service.clash_module, 'ClashClient', CountingClashClient)
+
+    def slow_probe(url, port, timeout_s):
+        probe_started.set()
+        release.wait(5.0)
+        return {'state': 'ok', 'status': 200, 'error': ''}
+
+    monkeypatch.setattr(desktop_service.clash_module, 'probe_site', slow_probe)
+    base, _srv, _svc, _mgr = start_api(service_factory, server_factory)
+
+    status, _headers, body = http_request(base, '/api/clash/status', {})
+    assert status == 200
+    base_calls = len(info_calls)
+    assert base_calls >= 3
+
+    status, _headers, _body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    assert probe_started.wait(3.0)
+    after_start = len(info_calls)
+
+    for _ in range(5):
+        status, _headers, body = http_request(base, '/api/clash/status', {})
+        assert status == 200
+        job = json_payload(body)['job']
+        assert job['state'] == 'running'
+        assert len(info_calls) == after_start
+    # A second click while running also returns the cached info.
+    status, _headers, body = http_request(base, '/api/clash/test', {})
+    assert status == 200
+    assert json_payload(body)['info']['available'] is True
+    assert len(info_calls) == after_start
+
+    release.set()
+    job = None
+    for _ in range(100):
+        status, _headers, body = http_request(base, '/api/clash/status', {})
+        job = json_payload(body)['job']
+        if job and job['state'] != 'running':
+            break
+        time.sleep(0.05)
+    assert job is not None and job['state'] == 'done', job
+    assert len(info_calls) >= after_start
 
 
 def test_clash_disabled_pref_hides_and_blocks_tests(

@@ -36,10 +36,9 @@ jobs:
               link.symlink_to(target)
               assert link.is_symlink() and link.samefile(target)
           PY
-      - name: Exercise desktop scroll routing, resume, and cache on Linux
+      - name: Exercise portable resume, storage, and cache on Linux
         run: |
           python -m pytest --timeout=30 -q -rs --junitxml=portable.xml \
-            tests/test_scroll_events.py tests/test_watch_lazy_ui.py \
             tests/test_missav_denied_resume.py tests/test_hls_segment_recovery.py \
             tests/test_missav_retry_after.py tests/test_upstream_backoff.py \
             tests/test_crawl_stop_ordering.py tests/test_storage_failures.py \

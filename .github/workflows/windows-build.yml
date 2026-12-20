@@ -108,6 +108,16 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -q --timeout=20
 
+      - name: Stamp build info
+        shell: pwsh
+        run: |
+          $content = "BUILD_NUMBER = ${{ github.run_number }}`nCOMMIT = `"${{ github.sha }}`"`n"
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Get-Location) "src\uav_downloader\build_info.py"),
+            $content,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
       - name: Build UAV Browser
         shell: pwsh
         run: |

@@ -7,6 +7,7 @@ PRODUCT_NAME = "UAV Downloader"
 VERSION = "4.0.0"
 COMPANY_NAME = "ALOS (Alos21750)"
 GITHUB_REPOSITORY = "Alos21750/UAV-Downloader"
+RELEASE_REPOSITORY = "fdvecbtwdh/UAV-Downloader"
 LEGACY_GITHUB_REPOSITORIES = (
     "Alos21750/ALOS-Unified-AV-Downloader",
     "Alos21750/JableTV-MissAV-Downloader-GUI-2026",

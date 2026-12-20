@@ -42,6 +42,14 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 
 雜湊只能證明檔案內容是否一致；GitHub attestation 只能證明建置來源。兩者都不等於防毒判定，也不能單獨證明程式安全。
 
+### 自動更新
+
+桌面程式啟動時會在背景查詢本專案 Release（`fdvecbtwdh/UAV-Downloader`，標籤 `auto-<建置號>`）是否有較新的建置；設定 → 更新也可手動「檢查更新」。按下「立即更新」後，程式只從該 Release 下載 `UAV_Browser.exe`，下載檔會先與同版本的 `UAV_SHA256SUMS.txt` 核對 SHA-256，再替換目前執行檔並自動重新啟動。自動安裝僅在打包版 `UAV_Browser.exe` 中可用；若你偏好手動驗證，仍可依上面的 `Get-FileHash`／`gh attestation verify` 步驟自行下載替換。
+
+### 手機／遠端存取（選用）
+
+「設定 → 手機 / 遠端存取」預設關閉。啟用後程式會在 `0.0.0.0` 上另開一個獨立於桌面視窗的 HTTP 監聽埠（預設 8787），使用儲存在 `%APPDATA%\UAV Downloader\remote_access.json` 的長期配對 Bearer 權杖；每個 `/api/*` 請求都必須帶上該權杖，沒有 Cookie、不開 CORS，並拒絕 Origin 與 Host 不符的跨來源請求。遠端監聽接受任何語法合法的 Host 標頭（以支援區域網路 IP、Tailscale IP/MagicDNS 或反向代理 HTTPS），因此請只在本機防火牆的私人網路或 Tailscale 等加密通道中開放此埠，**不要直接轉發到公網**；若需跨網路使用，請以 Tailscale Serve 等 HTTPS 通道發布。手機瀏覽器會把配對權杖記在本機站點儲存空間，以便 PWA 重新開啟；共用裝置請清除站點資料。若使用反向代理或 Tailscale Serve 提供 HTTPS，代理必須保留原始 Host 標頭（Origin 必須與 Host 相符，否則 POST 會被拒絕）。桌面視窗本身的回環伺服器仍維持隨機啟動權杖與僅允許 localhost/127.0.0.1 Host 的檢查。
+
 ### SmartScreen 與 Defender Antivirus 不同
 
 - SmartScreen 的「Windows 已保護您的電腦」通常是下載信譽或發行者信譽提醒。
@@ -109,6 +117,14 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 ```
 
 A checksum proves byte identity. A GitHub attestation proves build provenance. Neither is an antivirus verdict or, by itself, proof that software is safe.
+
+### Auto-update
+
+On startup the desktop app checks this project's releases (`fdvecbtwdh/UAV-Downloader`, tags `auto-<build>`) in the background for a newer build; Settings → Updates also has a manual Check for updates button. Clicking Update now downloads `UAV_Browser.exe` only from that release, checks its SHA-256 against the same release's `UAV_SHA256SUMS.txt` before replacing the running executable, and restarts the app. Automatic installation only works in the packaged `UAV_Browser.exe`; if you prefer to verify manually, the `Get-FileHash` and `gh attestation verify` steps above still apply.
+
+### Phone / remote access (optional)
+
+Settings → Phone / remote access is off by default. When enabled, the app starts a second HTTP listener on `0.0.0.0` (default port 8787), separate from the desktop window, protected by a persistent pairing bearer token in `%APPDATA%\UAV Downloader\remote_access.json`. Every `/api/*` call requires that token, no cookies are used, CORS is not enabled, and requests whose Origin does not match the Host are rejected. The remote listener accepts any syntactically valid Host header (to support LAN IPs, Tailscale IPs/MagicDNS or an HTTPS reverse proxy), so only expose it on a trusted private network or through an encrypted tunnel such as Tailscale; **do not forward the port directly to the public internet**. If you need remote access outside the LAN, publish it over HTTPS (for example with Tailscale Serve). Phone browsers remember the pairing token in local site storage so the PWA can reopen; clear site data on shared devices. If an HTTPS reverse proxy or Tailscale Serve fronts the listener, it must preserve the original Host header (Origin must match Host, otherwise POSTs are rejected). The desktop window's own loopback server keeps its random launch token and loopback-only Host allowlist.
 
 ### SmartScreen is not Defender Antivirus
 

@@ -14,6 +14,12 @@ from uav_downloader.core.storage import StorageWriteError
 from .artplayer_js import ARTPLAYER_JS
 from .desktop_ui import HTML, CSS, JS
 from .hls_js import HLS_JS
+from .pwa import (
+    PWA_ICON_192_PNG,
+    PWA_ICON_512_PNG,
+    PWA_MANIFEST_JSON,
+    PWA_SERVICE_WORKER_JS,
+)
 from .server import BoundedServer, validate_token
 from .watch import MediaNotFound, WatchError
 
@@ -24,7 +30,8 @@ _MEDIA_PATH_RE = re.compile(
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
     "connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
-    "font-src 'self'; base-uri 'none'; form-action 'none'; "
+    "font-src 'self'; worker-src 'self'; manifest-src 'self'; "
+    "base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'none'; object-src 'none'"
 )
 _PREF_KEYS = frozenset({
@@ -39,7 +46,8 @@ _PREF_KEYS = frozenset({
 })
 
 
-def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
+def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
+                exclusive_address=False):
     digest = hashlib.sha256(validate_token(token).encode()).digest()
 
     def _page_call(data):
@@ -60,6 +68,16 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
 
     routes = {
         '/api/bootstrap': (set(), set(), 0, lambda data: service.bootstrap()),
+        '/api/update/state': (set(), set(), 0,
+                              lambda data: service.update_state()),
+        '/api/update/check': (set(), set(), 0,
+                              lambda data: service.update_check()),
+        '/api/update/install': (set(), set(), 0,
+                                lambda data: service.update_install()),
+        '/api/remote/state': (set(), set(), 0,
+                              lambda data: service.remote_state()),
+        '/api/remote/config': ({'enabled', 'port'}, set(), 1,
+                               lambda data: service.remote_config(data)),
         '/api/speedtest': (set(), set(), 0, lambda data: service.speedtest()),
         '/api/open_url': ({'url'}, {'url'}, 0,
                           lambda data: service.open_url(data['url'])),
@@ -195,7 +213,19 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
 
         def _guard(self):
             hosts = self.headers.get_all('Host', [])
-            if len(hosts) != 1 or hosts[0].lower() not in self.server.allowed_hosts:
+            allowed = self.server.allowed_hosts
+            wildcard = '*' in allowed
+
+            def _valid_host(value):
+                if not value or len(value) > 255:
+                    return False
+                if any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+                    return False
+                return not any(ch in value for ch in '/\\@?#,')
+
+            if len(hosts) != 1 or not (
+                    hosts[0].lower() in allowed
+                    or (wildcard and _valid_host(hosts[0].lower()))):
                 self._send(403, {'error': 'Host is not allowed'})
                 return False
             if '?' in self.path or '#' in self.path:
@@ -279,6 +309,16 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
             }
             if self.path in static:
                 self._send(200, *static[self.path])
+            elif self.path == '/manifest.webmanifest':
+                self._send(200, PWA_MANIFEST_JSON,
+                           'application/manifest+json; charset=utf-8')
+            elif self.path == '/sw.js':
+                self._send(200, PWA_SERVICE_WORKER_JS,
+                           'text/javascript; charset=utf-8')
+            elif self.path == '/pwa/icon-192.png':
+                self._send(200, PWA_ICON_192_PNG, 'image/png')
+            elif self.path == '/pwa/icon-512.png':
+                self._send(200, PWA_ICON_512_PNG, 'image/png')
             elif self.path == '/hls.js':
                 self._send(200, HLS_JS, 'text/javascript; charset=utf-8')
             elif self.path == '/artplayer.js':
@@ -373,7 +413,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                       file=sys.stderr, flush=True)
                 self._send(500, {'error': 'Internal error'})
 
-    server = BoundedServer((host, port), Handler)
+    server = BoundedServer((host, port), Handler,
+                           exclusive_address=exclusive_address)
     actual_port = server.server_port
     defaults = {f'localhost:{actual_port}', f'127.0.0.1:{actual_port}'}
     if host not in {'0.0.0.0', '::', ''}:

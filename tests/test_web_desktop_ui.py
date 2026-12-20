@@ -119,7 +119,9 @@ def test_no_csp_violations_in_markup_or_styles():
         assert not re.search(r'\son[a-z]+\s*=', source, re.I), label
         assert 'javascript:' not in lowered, label
     asset_refs = re.findall(r'\b(?:src|href)\s*=\s*"([^"]*)"', HTML)
-    assert asset_refs == ['/app.css', '/app.js']
+    assert asset_refs == [
+        '/manifest.webmanifest', '/pwa/icon-192.png', '/app.css', '/app.js',
+    ]
     for value in asset_refs:
         assert value.startswith('/') or value.startswith('#')
         assert not value.startswith('//')
@@ -133,8 +135,12 @@ def test_no_csp_violations_in_markup_or_styles():
 def test_js_avoids_injection_and_dynamic_code():
     for forbidden in ('innerHTML', 'insertAdjacentHTML', 'eval(', 'document.write'):
         assert forbidden not in JS, forbidden
-    assert 'localStorage' not in JS
     assert 'sessionStorage' not in JS
+    # localStorage is only used for the remembered pairing token.
+    for forbidden in ('localStorage.clear', 'localStorage.key', 'localStorage.length',
+                      'localStorage.setItem("uav_token", "', 'document.cookie'):
+        assert forbidden not in JS, forbidden
+    assert '"uav_token"' in JS
 
 
 def test_js_uses_contract_endpoints():
@@ -151,6 +157,8 @@ def test_js_uses_contract_endpoints():
         '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
         '/api/history', '/api/history/add', '/api/history/clear',
         '/api/watch/info', '/api/filters', '/api/browse', '/api/explore',
+        '/api/update/state', '/api/update/check', '/api/update/install',
+        '/api/remote/state', '/api/remote/config',
         '/artplayer.js',
         '/api/watcher/catalog', '/api/watcher/state', '/api/watcher/config',
         '/api/watcher/start', '/api/watcher/stop', '/api/watcher/scan_now',
@@ -908,3 +916,256 @@ def test_watcher_tab_wired():
     status_src = JS.split('function renderWatcherStatus()', 1)[1].split('\n}', 1)[0]
     assert 'innerHTML' not in progress_src
     assert 'innerHTML' not in status_src
+
+
+def test_update_feature_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('updateHeading', 'Updates', '更新'),
+        ('updateCheck', 'Check for updates', '检查更新'),
+        ('updateNow', 'Update now', '立即更新'),
+        ('updateLater', 'Later', '稍后'),
+        ('updateChecking', 'Checking for updates…', '正在检查更新…'),
+        ('updateUpToDate', 'You are on the latest version.', '已是最新版本。'),
+        ('updateRestarting', 'Update installed. Restarting…', '更新已安装，正在重启…'),
+        ('updateCheckFailed', 'Could not check for updates. Try again later.', '检查更新失败，请稍后重试。'),
+        ('updateFailed', 'Update failed. Try again later.', '更新失败，请稍后重试。'),
+        ('updateUnsupported', 'Automatic updates require the packaged app.', '自动更新需要在打包版程序中使用。'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+    for key in (
+            'updateCurrent', 'updateAvailable', 'updateBannerText',
+            'updateDownloading', 'updateDownloadingUnknown', 'updateNotesLabel'):
+        assert tables['en'].get(key) and tables['zh'].get(key), key
+    assert '{version}' in tables['en']['updateBannerText']
+    assert '{current}' in tables['zh']['updateBannerText']
+
+    for marker in (
+            'id="updateBanner"', 'id="updateBannerText"',
+            'id="updateBannerInstall"', 'id="updateBannerLater"',
+            'id="updateVersion"', 'id="updateStatus"', 'id="updateNotes"',
+            'id="updateCheck"', 'id="updateInstall"',
+            'id="updateProgressWrap"', 'id="updateProgress"'):
+        assert marker in HTML, marker
+    assert 'data-i18n="updateNow"' in HTML
+    assert 'data-i18n="updateLater"' in HTML
+    assert 'data-i18n="updateCheck"' in HTML
+    assert 'data-i18n="updateHeading"' in HTML
+    # The banner lives between the header and the tab views.
+    assert HTML.index('</header>') < HTML.index('id="updateBanner"') < HTML.index('<main class="main">')
+
+    for needle in (
+        'update: null',
+        'updateBusy: false',
+        'updateDismissed: false',
+        'updatePollTimer: null',
+        'updatePollBusy: false',
+        'api("/api/update/state", {})',
+        'api("/api/update/check", {})',
+        'api("/api/update/install", {})',
+        'function updateLatestLabel(data)',
+        'function updateCurrentLabel(data)',
+        'function updatePhase(data)',
+        'function clearUpdatePoll()',
+        'function renderUpdateBanner(data, phase)',
+        'function renderUpdateState()',
+        'function scheduleUpdatePoll()',
+        'async function pollUpdateState()',
+        'function applyUpdateState(data)',
+        'async function checkForUpdates()',
+        'async function installUpdate()',
+        'function dismissUpdateBanner()',
+        'async function loadUpdateState()',
+        'state.updateDismissed = true',
+        'state.update) === "restarting"',
+        'if (wasRestarting)',
+        't("updateBannerText", {version: latest || current, current})',
+        't("updateDownloading", {pct})',
+        't("updateDownloadingUnknown")',
+        't("updateRestarting")',
+        't("updateCheckFailed")',
+        't("updateFailed")',
+        't("updateUnsupported")',
+        't("updateUpToDate")',
+        't("updateAvailable", {version: latest})',
+        't("updateNotesLabel")',
+        't("updateCurrent", {version: current})',
+        'renderUpdateState();',
+        'clearUpdatePoll();',
+        '$("updateCheck").addEventListener("click"',
+        '$("updateInstall").addEventListener("click"',
+        '$("updateBannerInstall").addEventListener("click"',
+        '$("updateBannerLater").addEventListener("click", dismissUpdateBanner)',
+    ):
+        assert needle in JS, needle
+
+    render_src = JS.split('function renderUpdateState()', 1)[1].split('\n}', 1)[0]
+    assert 'innerHTML' not in render_src
+    assert 'setText(' in render_src
+
+    auth_src = JS.split('function authFailure()', 1)[1].split('\n}', 1)[0]
+    assert 'clearUpdatePoll();' in auth_src
+    i18n_src = JS.split('function updateDynamicI18n()', 1)[1].split('\n}', 1)[0]
+    assert 'renderUpdateState();' in i18n_src
+    boot_src = JS.split('async function boot() {', 1)[1].split('\n}', 1)[0]
+    assert 'loadUpdateState();' in boot_src
+    assert boot_src.index('runSpeedTest();') < boot_src.index('loadUpdateState();')
+    load_src = JS.split('async function loadUpdateState()', 1)[1].split('\n}', 1)[0]
+    assert 'checkForUpdates();' in load_src
+    assert 'scheduleUpdatePoll();' in load_src
+
+    for needle in (
+        '.update-banner{', '.update-banner-text{', '.update-banner-actions{',
+        '.update-version{', '.update-status{', '.update-notes{',
+        '.update-progress-wrap{', '.update-progress{',
+    ):
+        assert needle in CSS, needle
+
+
+def test_phone_remote_access_and_pwa_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('remoteHeading', 'Phone / remote access', '手机 / 远程访问'),
+        ('remoteEnabledLabel', 'Enable phone/remote access', '启用手机/远程访问'),
+        ('remotePortLabel', 'Port', '端口'),
+        ('remoteRefresh', 'Refresh', '刷新'),
+        ('remoteStopped', 'Remote access is off.', '远程访问已关闭。'),
+        ('remoteTokenLabel', 'Access token:', '访问令牌：'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+    for key in (
+            'remoteHint', 'remoteRunning', 'remoteBindFailed', 'remoteNoAddress',
+            'remoteInvalidPort', 'remotePwaHint'):
+        assert tables['en'].get(key) and tables['zh'].get(key), key
+    assert '{port}' in tables['en']['remoteRunning']
+    assert '{port}' in tables['zh']['remoteBindFailed']
+
+    # PWA head metadata and installable app shell.
+    for marker in (
+        'viewport-fit=cover', 'name="theme-color"',
+        'name="mobile-web-app-capable"', 'name="apple-mobile-web-app-capable"',
+        'rel="manifest" href="/manifest.webmanifest"',
+        'rel="apple-touch-icon" href="/pwa/icon-192.png"',
+    ):
+        assert marker in HTML, marker
+    assert HTML.count('<script') == 1
+
+    # Remote-access settings panel.
+    for marker in (
+        'id="remoteEnabled"', 'id="remotePort"', 'id="remoteSave"',
+        'id="remoteRefresh"', 'id="remoteStatus"', 'id="remoteLinks"',
+        'id="remoteEmpty"', 'id="remoteTokenRow"', 'id="remoteToken"',
+        'data-i18n="remoteHeading"', 'data-i18n="remoteEnabledLabel"',
+        'data-i18n="remotePwaHint"',
+    ):
+        assert marker in HTML, marker
+
+    for needle in (
+        'remote: null',
+        'remoteBusy: false',
+        'remoteLoaded: false',
+        'api("/api/remote/state", {})',
+        'const enabled = Boolean($("remoteEnabled").checked);',
+        'api("/api/remote/config", {enabled, port})',
+        'function renderRemoteState()',
+        'function applyRemoteState(data)',
+        'async function loadRemoteState()',
+        'async function saveRemoteConfig()',
+        'if (!state.remote) return;',
+        'saveBtn.disabled = !loaded || Boolean(state.remoteBusy);',
+        'enabledNode.disabled = !loaded || Boolean(state.remoteBusy);',
+        'portNode.disabled = !loaded || Boolean(state.remoteBusy);',
+        'remoteNotice: ""',
+        'if (!state.remoteBusy) enabledNode.checked = Boolean(data && data.enabled);',
+        'state.remoteNotice = t("remoteInvalidPort");',
+        'const showToken = Boolean(token) && Boolean(data && (data.enabled || data.running));',
+        'if (window.location.protocol === "https:" && token)',
+        'links.push(window.location.origin + "/#t=" + token);',
+        'data.save_error === "save_failed"',
+        't("remoteSaveFailed")',
+        't("remoteRunning", {port})',
+        't("remoteBindFailed", {port})',
+        't("remoteStopped")',
+        't("remoteInvalidPort")',
+        'el("code", "remote-link", link)',
+        '$("remoteSave").addEventListener("click"',
+        '$("remoteRefresh").addEventListener("click"',
+        '$("remoteEnabled").addEventListener("change"',
+        'if (name === "settings" && state.token && !state.authStopped) loadRemoteState();',
+        'renderRemoteState();',
+        # Token is remembered for PWA launches (fragment first, storage fallback).
+        'const initialToken = launch.token || readSavedToken();',
+        'function readSavedToken()',
+        'function saveToken(token)',
+        'function clearSavedToken(token)',
+        'window.localStorage.getItem("uav_token")',
+        'window.localStorage.setItem("uav_token", token)',
+        'window.localStorage.removeItem("uav_token")',
+        'saveToken(state.token);',
+        'clearSavedToken(state.token);',
+        'if (token && saved && saved !== token) return;',
+        # A stale pairing-link token falls back to the saved token once.
+        'const saved = readSavedToken();',
+        'if (!error.auth || !launch.token || !saved || saved === launch.token) throw error;',
+        'state.authStopped = false;',
+        'data = await api("/api/bootstrap", {});',
+        # Service worker registration avoids the loopback desktop shell.
+        'function registerServiceWorker()',
+        'navigator.serviceWorker.register("/sw.js")',
+        'window.isSecureContext',
+        'registerServiceWorker();',
+        'window.addEventListener("hashchange"',
+        'if (parseLaunchHash().token) window.location.reload();',
+        # A check started by another client (phone/tab) is polled to completion.
+        'updateCheckPolls: 0',
+        'const checking = phase === "checking" && !state.updateBusy;',
+        'state.updateCheckPolls = (Number(state.updateCheckPolls) || 0) + 1;',
+        'if (state.updateCheckPolls > 25) {',
+    ):
+        assert needle in JS, needle
+    assert tables['en'].get('remoteSaveFailed') and tables['zh'].get('remoteSaveFailed')
+
+    # Browser/mobile file import fallback and inline mobile playback.
+    assert 'id="importUrlsInput"' in HTML
+    for needle in (
+        'let importUrlsFallback = null;',
+        'function setupImportUrlsFallback()',
+        'async function handleImportUrlsFile()',
+        'setupImportUrlsFallback();',
+        '$("importUrlsInput").addEventListener("change", handleImportUrlsFile)',
+        'const text = await file.text();',
+        'api("/api/downloads/import_text", {text})',
+        'playsInline: true',
+    ):
+        assert needle in JS, needle
+    assert tables['en'].get('importFileTooLarge') and tables['zh'].get('importFileTooLarge')
+
+    sw_src = JS.split('function registerServiceWorker()', 1)[1].split('\n}', 1)[0]
+    assert 'localhost' in sw_src and '127.0.0.1' in sw_src
+    remote_src = JS.split('function renderRemoteState()', 1)[1].split('\n}', 1)[0]
+    assert 'innerHTML' not in remote_src
+    assert 'textContent' not in remote_src  # uses setText/el helpers
+    assert 'replaceChildren' in remote_src
+
+    # Mobile layout and touch rules live inside media queries so the desktop
+    # layout is untouched.
+    for needle in (
+        '.remote-links{', '.remote-link{', '.remote-token{',
+        '@media (max-width:700px){',
+        '@media (max-width:420px){',
+        '@media (pointer:coarse){',
+        '@media (display-mode:standalone){',
+        'overflow-x:auto',
+        'grid-template-columns:repeat(auto-fill,minmax(150px,1fr))',
+        'html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}',
+        '.tabs{width:100%;flex-wrap:nowrap;overflow-x:auto;border-radius:12px;scrollbar-width:none}',
+        '.settings-grid,.browse-filter-fields,.browse-filter-links,.watcher-site-override{grid-template-columns:1fr}',
+        'input,select,textarea{font-size:16px}',
+        'env(safe-area-inset-bottom)',
+    ):
+        assert needle in CSS, needle
+
+    # The original desktop grid template stays the default.
+    assert 'grid-template-columns:repeat(auto-fill,minmax(230px,1fr))' in CSS

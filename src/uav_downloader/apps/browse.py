@@ -1968,8 +1968,8 @@ class ModernApp(ctk.CTk):
             newer = False
             try:
                 info = updater.check_latest()
-                newer = bool(info and updater.is_newer(
-                    info.get('version', ''), APP_VERSION))
+                newer = bool(info and updater.release_is_newer(
+                    info, APP_VERSION, updater.current_build()))
             except Exception:
                 info = None
                 newer = False

@@ -288,6 +288,8 @@ class DesktopService:
         self._clash_info_cache = None
         self._watch = watch_module.WatchService()
         self._watcher = None
+        self._update = None
+        self._remote = None
 
         try:
             from uav_downloader.sites.base import set_resolution_pref, speed_limiter
@@ -307,6 +309,11 @@ class DesktopService:
     def shutdown(self):
         try:
             self._save()
+        except Exception:
+            pass
+        try:
+            if self._remote is not None:
+                self._remote.shutdown()
         except Exception:
             pass
         try:
@@ -458,6 +465,42 @@ class DesktopService:
 
     def media_get(self, sid, token, range_header=''):
         return self._watch.media_get(sid, token, range_header)
+
+    # ── GitHub release auto-update ──────────────────────────────────
+    def _update_service(self):
+        if self._update is None:
+            from uav_downloader.web import update as update_module
+            self._update = update_module.UpdateService()
+        return self._update
+
+    def set_exit_callback(self, callback):
+        """Register the shell hook used to close the app after an update."""
+        self._update_service().set_exit_callback(callback)
+
+    def update_state(self) -> dict:
+        return self._update_service().state()
+
+    def update_check(self) -> dict:
+        return self._update_service().check()
+
+    def update_install(self) -> dict:
+        return self._update_service().install()
+
+    # ── Phone / remote access (LAN + Tailscale PWA) ────────────────
+    def _remote_service(self):
+        if self._remote is None:
+            from uav_downloader.web import remote as remote_module
+            self._remote = remote_module.RemoteAccessManager(self)
+        return self._remote
+
+    def remote_state(self) -> dict:
+        return self._remote_service().state()
+
+    def remote_config(self, patch: dict) -> dict:
+        return self._remote_service().configure(patch)
+
+    def remote_start_if_enabled(self) -> dict:
+        return self._remote_service().start_if_enabled()
 
     # ── Watcher (merged scheduled auto-download) ────────────────────
     def _watcher_service(self):

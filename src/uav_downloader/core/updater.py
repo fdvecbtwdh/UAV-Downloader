@@ -2,6 +2,7 @@
 # coding: utf-8
 """Updater logic for the frozen Windows GUI app."""
 
+import hashlib
 import os
 import re
 import subprocess
@@ -13,9 +14,12 @@ from uav_downloader.core import config
 from uav_downloader import metadata
 
 
-REPO = metadata.GITHUB_REPOSITORY
+REPO = metadata.RELEASE_REPOSITORY
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
-API_CANDIDATES = (API_LATEST,) + tuple(
+API_CANDIDATES = (
+    API_LATEST,
+    f"https://api.github.com/repos/{metadata.GITHUB_REPOSITORY}/releases/latest",
+) + tuple(
     f"https://api.github.com/repos/{repo}/releases/latest"
     for repo in metadata.LEGACY_GITHUB_REPOSITORIES
 )
@@ -54,6 +58,54 @@ def parse_version(s):
 
 def is_newer(latest, current):
     return parse_version(latest) > parse_version(current)
+
+
+def current_build():
+    """Return the packaged build number, or 0 for unstamped source runs."""
+    try:
+        from uav_downloader import build_info
+        value = getattr(build_info, 'BUILD_NUMBER', 0)
+    except Exception:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def release_build(release_info):
+    """Return the integer run number from an ``auto-<N>`` release tag."""
+    try:
+        tag = str((release_info or {}).get('tag') or '').strip()
+    except Exception:
+        return None
+    match = re.fullmatch(r'auto[._-]?(\d+)', tag, re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        return int(match.group(1))
+    except Exception:
+        return None
+
+
+def release_is_newer(release_info, current_version=None, running_build=None):
+    if current_version is None:
+        current_version = metadata.VERSION
+    if running_build is None:
+        running_build = current_build()
+    if isinstance(running_build, bool):
+        running_build = 0
+    try:
+        running_build = int(running_build)
+    except Exception:
+        running_build = 0
+    build = release_build(release_info)
+    if build is not None:
+        return build > max(0, running_build)
+    try:
+        version = (release_info or {}).get('version', '')
+    except Exception:
+        version = ''
+    return is_newer(version, current_version)
 
 
 def check_latest(timeout=10):
@@ -97,6 +149,9 @@ def check_latest(timeout=10):
             "html_url": data.get('html_url') or '',
             "notes": str(data.get('body') or '')[:4000],
             "assets": assets,
+            "name": str(data.get('name') or '').strip()[:300],
+            "published_at": str(data.get('published_at') or '')[:40],
+            "build": release_build({'tag': tag}),
         }
     except Exception:
         return None
@@ -122,6 +177,116 @@ def is_frozen():
     return bool(getattr(sys, 'frozen', False))
 
 
+def _valid_asset_filename(name):
+    if not isinstance(name, str) or not name or len(name) > 255:
+        return False
+    for ch in name:
+        code = ord(ch)
+        if code < 32 or code == 127:
+            return False
+        if ch in '/\\':
+            return False
+    return True
+
+
+def checksum_asset_url(release_info):
+    try:
+        assets = (release_info or {}).get('assets') or {}
+        url = assets.get('UAV_SHA256SUMS.txt')
+    except Exception:
+        return ''
+    return str(url) if url else ''
+
+
+def _parse_sha256sums(text, asset_name):
+    for raw_line in str(text or '').splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = re.match(r'^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$', line)
+        if not match:
+            continue
+        if match.group(2) == asset_name:
+            return match.group(1).lower()
+    return ''
+
+
+def fetch_expected_sha256(release_info, asset_name, timeout=15):
+    """Return the published SHA-256 for ``asset_name`` from the release sums."""
+    if not _valid_asset_filename(asset_name):
+        return ''
+    url = checksum_asset_url(release_info)
+    if not url:
+        return ''
+    try:
+        with _session() as s, s.get(
+                url, timeout=timeout, headers={'Accept-Encoding': 'identity'},
+                **config.proxy_request_kwargs()) as r:
+            if getattr(r, 'status_code', None) != 200:
+                return ''
+            content = getattr(r, 'content', None)
+            if content is not None:
+                if isinstance(content, (bytes, bytearray)):
+                    if len(content) > 200 * 1024:
+                        return ''
+                    text = bytes(content).decode('utf-8', errors='replace')
+                else:
+                    text = str(content)
+                    if len(text) > 200 * 1024:
+                        return ''
+            else:
+                text = str(getattr(r, 'text', '') or '')
+                if len(text) > 200 * 1024:
+                    return ''
+    except Exception:
+        return ''
+    try:
+        return _parse_sha256sums(text, asset_name)
+    except Exception:
+        return ''
+
+
+def staged_update_path():
+    """Return a writable path for the downloaded replacement executable."""
+    name = 'UAV_Browser.exe'
+    try:
+        base = str(current_exe_name() or '').strip()
+        if base:
+            name = base
+    except Exception:
+        pass
+    filename = name + '.new'
+    candidates = []
+    try:
+        if is_frozen():
+            exe_dir = os.path.dirname(sys.executable or '')
+            if exe_dir:
+                candidates.append(exe_dir)
+    except Exception:
+        pass
+    try:
+        tmp_dir = tempfile.gettempdir()
+        if tmp_dir and tmp_dir not in candidates:
+            candidates.append(tmp_dir)
+    except Exception:
+        pass
+    for directory in candidates:
+        probe = os.path.join(directory, filename)
+        try:
+            with open(probe, 'ab'):
+                pass
+            _remove_quiet(probe)
+            return probe
+        except OSError:
+            continue
+        except Exception:
+            continue
+    try:
+        return os.path.join(tempfile.gettempdir(), filename)
+    except Exception:
+        return filename
+
+
 def _remove_quiet(path):
     try:
         if path and os.path.exists(path):
@@ -130,8 +295,15 @@ def _remove_quiet(path):
         pass
 
 
-def download_asset(url, dest_path, progress_cb=None, timeout=60):
+def download_asset(url, dest_path, progress_cb=None, timeout=60, expected_sha256=None):
     part_path = dest_path + '.part'
+    verify_sha = None
+    if expected_sha256:
+        candidate = str(expected_sha256).strip().lower()
+        if not re.fullmatch(r'[0-9a-f]{64}', candidate):
+            _remove_quiet(part_path)
+            return False
+        verify_sha = candidate
     _remove_quiet(part_path)
     try:
         with _session() as s, s.get(
@@ -173,6 +345,17 @@ def download_asset(url, dest_path, progress_cb=None, timeout=60):
         if not valid_header:
             _remove_quiet(part_path)
             return False
+        if verify_sha is not None:
+            digest = hashlib.sha256()
+            with open(part_path, 'rb') as f:
+                while True:
+                    chunk = f.read(1024 * 256)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+            if digest.hexdigest() != verify_sha:
+                _remove_quiet(part_path)
+                return False
         os.replace(part_path, dest_path)
         return True
     except Exception:

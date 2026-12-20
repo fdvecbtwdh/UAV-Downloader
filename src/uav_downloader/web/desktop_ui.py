@@ -4,8 +4,8 @@ from __future__ import annotations
 from .artplayer_js import ARTPLAYER_CSS
 
 HTML = r'''<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
-<title>UAV Downloader</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#0f1419"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>UAV Downloader</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/pwa/icon-192.png"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
 <body>
 <div id="authBanner" class="banner" role="alert" hidden><span id="authMessage" data-i18n="authError">Session expired. Please reopen the app.</span></div>
 <div id="app" hidden>
@@ -23,6 +23,7 @@ HTML = r'''<!doctype html>
 <button type="button" id="uiModeToggle" class="mode-toggle" aria-pressed="false" data-i18n="lowTrafficMode">Low-traffic mode</button>
 </div>
 </div></header>
+<div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden><span id="updateBannerText" class="update-banner-text"></span><div class="update-banner-actions"><button type="button" id="updateBannerInstall" class="primary" data-i18n="updateNow">Update now</button><button type="button" id="updateBannerLater" data-i18n="updateLater">Later</button></div></div>
 <main class="main">
 <section id="viewBrowse" class="view" role="tabpanel" aria-labelledby="tabBrowse">
 <div class="panel browse-controls">
@@ -95,6 +96,7 @@ HTML = r'''<!doctype html>
 </div>
 <p id="addStatus" class="status-line" role="status" aria-live="polite"></p>
 </form>
+<input id="importUrlsInput" type="file" accept=".txt,.csv,.json,text/plain" hidden>
 <div class="panel downloads-toolbar">
 <div class="toolbar-row">
 <button type="button" id="downloadAll" data-i18n="downloadAll">Download all</button>
@@ -437,6 +439,37 @@ HTML = r'''<!doctype html>
 <div class="inline-row"><button type="button" id="cfSave" data-i18n="save">Save</button><button type="button" id="cfClear" data-i18n="cfClear">Clear</button></div>
 <p id="cfStatus" class="hint" role="status" aria-live="polite"></p>
 </div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="updateHeading">Updates</h2>
+<p id="updateVersion" class="update-version"></p>
+<p id="updateStatus" class="update-status" role="status" aria-live="polite"></p>
+<p id="updateNotes" class="update-notes" hidden></p>
+<div class="inline-row update-actions">
+<button type="button" id="updateCheck" data-i18n="updateCheck">Check for updates</button>
+<button type="button" id="updateInstall" class="primary" data-i18n="updateNow" hidden>Update now</button>
+</div>
+<div id="updateProgressWrap" class="update-progress-wrap" hidden>
+<progress id="updateProgress" class="update-progress" max="100" value="0"></progress>
+</div>
+</div>
+<div class="panel settings-panel remote-panel">
+<h2 class="panel-title" data-i18n="remoteHeading">Phone / remote access</h2>
+<p class="hint" data-i18n="remoteHint">Open this app on your phone over the local network or Tailscale. Keep the access token private; use Tailscale/HTTPS or a trusted network instead of exposing the port to the internet.</p>
+<div class="field">
+<label class="check-line" for="remoteEnabled"><input id="remoteEnabled" type="checkbox"><span data-i18n="remoteEnabledLabel">Enable phone/remote access</span></label>
+</div>
+<div class="inline-row remote-port-row">
+<label class="field-label" for="remotePort" data-i18n="remotePortLabel">Port</label>
+<input id="remotePort" type="number" min="1024" max="65535" step="1" value="8787">
+<button type="button" id="remoteSave" class="primary" data-i18n="save">Save</button>
+<button type="button" id="remoteRefresh" data-i18n="remoteRefresh">Refresh</button>
+</div>
+<p id="remoteStatus" class="update-status" role="status" aria-live="polite"></p>
+<div id="remoteLinks" class="remote-links"></div>
+<p id="remoteEmpty" class="hint" data-i18n="remoteNoAddress" hidden>No LAN address detected. Connect this computer to Wi-Fi / Ethernet or Tailscale.</p>
+<p id="remoteTokenRow" class="hint remote-token-row" hidden><span data-i18n="remoteTokenLabel">Access token:</span> <code id="remoteToken" class="remote-token"></code></p>
+<p class="hint" data-i18n="remotePwaHint">To install it like an app (PWA), open the link over HTTPS such as Tailscale Serve, then use your browser's "Add to Home Screen".</p>
+</div>
 <p id="settingsStatus" class="status-line" role="status" aria-live="polite"></p>
 </section>
 </main>
@@ -709,19 +742,83 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .watcher-category-list{display:flex;flex-direction:column;gap:12px}
 .watcher-log{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--strip-bg);border:1px solid var(--border);border-radius:10px;padding:10px;color:var(--muted);margin:0}
 .watcher-log:empty{display:none}
+.update-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px auto 0;max-width:1280px;padding:10px 16px;border:1px solid var(--accent);border-radius:12px;background:var(--selected-bg);color:var(--selected-ink)}
+.update-banner-text{flex:1 1 260px;font-weight:600;overflow-wrap:anywhere}
+.update-banner-actions{display:flex;gap:8px;flex-wrap:wrap}
+.update-version{margin:0;font-size:.95rem;font-weight:650;overflow-wrap:anywhere}
+.update-status{margin:0;font-size:.88rem;color:var(--muted);overflow-wrap:anywhere}
+.update-status:empty{display:none}
+.update-notes{margin:0;font-size:.85rem;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+.update-actions{align-items:center}
+.update-progress-wrap{margin-top:4px}
+.update-progress{width:100%;height:10px;accent-color:var(--accent)}
+.remote-links{display:flex;flex-direction:column;gap:6px}
+.remote-links:empty{display:none}
+.remote-link{display:block;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--input-bg);font:12px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.remote-token-row{margin:0}
+.remote-token{font:12px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.remote-port-row{align-items:center}
+.remote-port-row input[type="number"]{width:110px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
   .header-inner{padding:10px 14px;gap:10px}
-  .tabs{width:100%}
-  .tab-btn{flex:1;padding:8px;text-align:center}
-  .main{padding:14px 12px 36px}
+  .product{font-size:1.05rem}
+  .header-controls{width:100%;gap:8px}
+  .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto;border-radius:12px;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab-btn{flex:0 0 auto;padding:9px 13px;text-align:center;white-space:nowrap}
+  .mode-toggle{font-size:.78rem}
+  .main{padding:12px 10px calc(32px + env(safe-area-inset-bottom))}
+  .view{gap:12px}
   .panel{padding:12px}
   .field-row{flex-direction:column;align-items:stretch}
   .selection-bar{padding:9px 10px}
   .selected-count{flex:1 1 100%}
-  .video-grid{gap:12px}
+  .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  html:not([data-ui-mode="lite"]) .video-title{font-size:.88rem}
+  .settings-grid,.browse-filter-fields,.browse-filter-links,.watcher-site-override{grid-template-columns:1fr}
+  .browse-filter-links{max-height:260px}
+  .explore-row{grid-auto-columns:minmax(150px,190px);gap:12px}
+  .explore-rows{gap:18px}
+  .filter-panel{padding:12px}
   .dl-row{gap:10px;padding:10px}
+  .dl-thumb{width:64px;height:36px;flex:0 0 64px;border-radius:8px}
+  .dl-actions button{padding:8px 11px}
   .watch-title{font-size:1.1rem}
+  .watch-info{padding:12px}
+  .watch-source-row{padding:10px 12px}
+  .watcher-targets{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  .watcher-actions button{flex:1 1 auto}
+  .update-banner{margin:8px 10px 0;padding:10px 12px}
+  .update-actions button{flex:1 1 auto}
+  .pager{gap:10px}
+  .pager button{padding:9px 16px}
+}
+@media (max-width:420px){
+  .video-grid,html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .video-title,html:not([data-ui-mode="lite"]) .video-title{padding:8px 8px 4px;font-size:.84rem}
+  .card-actions{padding:6px 8px 8px}
+  .card-actions button{font-size:.76rem;padding:7px 6px}
+  .explore-row{grid-auto-columns:minmax(140px,170px)}
+  .watch-title{font-size:1rem}
+  .product-mark{display:none}
+}
+@media (pointer:coarse){
+  button,.chip,.tab-btn,.mode-toggle{touch-action:manipulation}
+  input,select,textarea{font-size:16px}
+  button{padding-top:9px;padding-bottom:9px}
+  .chip{padding-top:8px;padding-bottom:8px}
+  .tab-btn{padding:10px 14px}
+  .card-actions button{padding:10px 8px}
+  .dl-actions button{padding:9px 12px}
+  .watch-desc-toggle{padding:8px 14px}
+  .filter-tag-btn{padding:7px 12px}
+}
+@media (display-mode:standalone){
+  .app-header{padding-top:env(safe-area-inset-top)}
+  .main{padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+  html:not([data-ui-mode="lite"]) .selection-bar.has-selection{bottom:calc(18px + env(safe-area-inset-bottom))}
 }
 '''
 
@@ -842,7 +939,32 @@ const I18N = {
     "watcherCandidates": "{n} candidate(s)", "watcherNoTargets": "Select at least one category.",
     "watcherInvalidDate": "Baseline date must be YYYY-MM-DD.", "watcherInvalidHours": "Interval must be 1–168 hours.",
     "watcherInvalidTime": "Time must be HH:MM.", "watcherSiteOverrides": "Per-site folder/date overrides",
-    "watcherSiteFolderPlaceholder": "Use default folder", "watcherSiteDatePlaceholder": "Use default date"
+    "watcherSiteFolderPlaceholder": "Use default folder", "watcherSiteDatePlaceholder": "Use default date",
+    "updateHeading": "Updates", "updateCurrent": "Current version: {version}",
+    "updateCheck": "Check for updates", "updateChecking": "Checking for updates…",
+    "updateUpToDate": "You are on the latest version.", "updateAvailable": "New version available: {version}",
+    "updateNow": "Update now", "updateLater": "Later",
+    "updateBannerText": "New version {version} is available (current: {current}).",
+    "updateDownloading": "Downloading update… {pct}%", "updateDownloadingUnknown": "Downloading update…",
+    "updateRestarting": "Update installed. Restarting…",
+    "updateCheckFailed": "Could not check for updates. Try again later.",
+    "updateFailed": "Update failed. Try again later.",
+    "updateUnsupported": "Automatic updates require the packaged app.",
+    "updateNotesLabel": "Release notes",
+    "remoteHeading": "Phone / remote access",
+    "remoteHint": "Open this app on your phone over the local network or Tailscale. Keep the access token private; use Tailscale/HTTPS or a trusted network instead of exposing the port to the internet.",
+    "remoteEnabledLabel": "Enable phone/remote access",
+    "remotePortLabel": "Port",
+    "remoteRefresh": "Refresh",
+    "remoteRunning": "Remote access is on (port {port}). Open one of the links below on your phone.",
+    "remoteBindFailed": "Could not listen on port {port}. Choose another port or check that it is not in use.",
+    "remoteStopped": "Remote access is off.",
+    "remoteNoAddress": "No LAN address detected. Connect this computer to Wi-Fi / Ethernet or Tailscale.",
+    "remoteTokenLabel": "Access token:",
+    "remoteInvalidPort": "Port must be 1024–65535.",
+    "remotePwaHint": "To install it like an app (PWA), open the link over HTTPS such as Tailscale Serve, then use your browser's Add to Home Screen.",
+    "importFileTooLarge": "File is too large (max 512 KB).",
+    "remoteSaveFailed": "Remote access settings could not be saved to disk."
   },
   "zh": {
     "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabHistory": "历史", "tabSettings": "设置", "tabsLabel": "分区",
@@ -956,7 +1078,32 @@ const I18N = {
     "watcherCandidates": "候选 {n} 个", "watcherNoTargets": "请至少选择一个分类。",
     "watcherInvalidDate": "基准日期格式应为 YYYY-MM-DD。", "watcherInvalidHours": "间隔需为 1–168 小时。",
     "watcherInvalidTime": "时间格式应为 HH:MM。", "watcherSiteOverrides": "站点单独目录/日期",
-    "watcherSiteFolderPlaceholder": "使用默认目录", "watcherSiteDatePlaceholder": "使用默认日期"
+    "watcherSiteFolderPlaceholder": "使用默认目录", "watcherSiteDatePlaceholder": "使用默认日期",
+    "updateHeading": "更新", "updateCurrent": "当前版本：{version}",
+    "updateCheck": "检查更新", "updateChecking": "正在检查更新…",
+    "updateUpToDate": "已是最新版本。", "updateAvailable": "发现新版本：{version}",
+    "updateNow": "立即更新", "updateLater": "稍后",
+    "updateBannerText": "发现新版本 {version}（当前 {current}）。",
+    "updateDownloading": "正在下载更新… {pct}%", "updateDownloadingUnknown": "正在下载更新…",
+    "updateRestarting": "更新已安装，正在重启…",
+    "updateCheckFailed": "检查更新失败，请稍后重试。",
+    "updateFailed": "更新失败，请稍后重试。",
+    "updateUnsupported": "自动更新需要在打包版程序中使用。",
+    "updateNotesLabel": "更新内容",
+    "remoteHeading": "手机 / 远程访问",
+    "remoteHint": "在局域网或 Tailscale 下用手机打开本应用。请妥善保管访问令牌；不要直接把端口暴露到公网，建议使用 Tailscale/HTTPS 或可信网络。",
+    "remoteEnabledLabel": "启用手机/远程访问",
+    "remotePortLabel": "端口",
+    "remoteRefresh": "刷新",
+    "remoteRunning": "远程访问已开启（端口 {port}）。请在手机浏览器中打开下面的链接。",
+    "remoteBindFailed": "无法监听端口 {port}，请更换端口或检查端口是否被占用。",
+    "remoteStopped": "远程访问已关闭。",
+    "remoteNoAddress": "未检测到局域网地址，请确认电脑已连接 Wi-Fi / 以太网或 Tailscale。",
+    "remoteTokenLabel": "访问令牌：",
+    "remoteInvalidPort": "端口需在 1024–65535 之间。",
+    "remotePwaHint": "如需像 App 一样安装到桌面（PWA），请通过 HTTPS（例如 Tailscale Serve）打开链接，再在浏览器菜单中选择「添加到主屏幕」。",
+    "importFileTooLarge": "文件过大（最大 512 KB）。",
+    "remoteSaveFailed": "无法将远程访问设置保存到磁盘。"
   }
 };
 
@@ -1032,6 +1179,16 @@ const state = {
   addStatus: null,
   downloadsStatus: null,
   settingsStatus: null,
+  update: null,
+  updateBusy: false,
+  updateDismissed: false,
+  updatePollTimer: null,
+  updatePollBusy: false,
+  updateCheckPolls: 0,
+  remote: null,
+  remoteBusy: false,
+  remoteLoaded: false,
+  remoteNotice: "",
   authStatus: null,
   speedtestBusy: false,
   speedtestStatus: null,
@@ -1181,6 +1338,37 @@ function eraseHash() {
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
 }
 
+function readSavedToken() {
+  try {
+    const value = window.localStorage.getItem("uav_token");
+    return typeof value === "string" ? value.trim() : "";
+  } catch (_error) {
+    return "";
+  }
+}
+
+function saveToken(token) {
+  try { window.localStorage.setItem("uav_token", token); } catch (_error) {}
+}
+
+function clearSavedToken(token) {
+  try {
+    const saved = window.localStorage.getItem("uav_token");
+    if (token && saved && saved !== token) return;
+    window.localStorage.removeItem("uav_token");
+  } catch (_error) {}
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  const host = window.location.hostname || "";
+  if (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]") return;
+  try {
+    const registration = navigator.serviceWorker.register("/sw.js");
+    if (registration && typeof registration.catch === "function") registration.catch(() => {});
+  } catch (_error) {}
+}
+
 function clearPollTimer() {
   if (state.pollTimer !== null) { clearTimeout(state.pollTimer); state.pollTimer = null; }
 }
@@ -1194,9 +1382,11 @@ function authFailure() {
   if (state.authStopped) return;
   state.authStopped = true;
   state.pollStopped = true;
+  clearSavedToken(state.token);
   state.token = "";
   stopPolling();
   clearWatcherPoll();
+  clearUpdatePoll();
   state.generation++;
   if (state.thumbObserver) { state.thumbObserver.disconnect(); state.thumbObserver = null; }
   state.thumbHigh = [];
@@ -1685,6 +1875,8 @@ function updateDynamicI18n() {
   syncClashGroupSelect();
   renderClashStatus();
   renderClashResults();
+  renderUpdateState();
+  renderRemoteState();
   for (const card of state.cardByUrl.values()) {
     card.selectBtn.textContent = t(state.selected.has(card.video.url) ? "selected" : "select");
     card.previewBtn.textContent = previewLabel();
@@ -2618,6 +2810,46 @@ async function handleImportUrls() {
     if (!error.auth) setDownloadsStatus({raw: error && error.message ? error.message : t("requestFailed")});
   } finally {
     button.disabled = false;
+  }
+}
+
+let importUrlsFallback = null;
+
+function setupImportUrlsFallback() {
+  const button = $("importUrls");
+  if (!button || hasBridge("pick_file") || button.dataset.fallback === "1") return;
+  button.hidden = false;
+  importUrlsFallback = () => {
+    const input = $("importUrlsInput");
+    if (!input) return;
+    input.value = "";
+    input.click();
+  };
+  button.addEventListener("click", importUrlsFallback);
+  button.dataset.fallback = "1";
+}
+
+async function handleImportUrlsFile() {
+  const input = $("importUrlsInput");
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    if (Number(file.size) > 512 * 1024) {
+      setDownloadsStatus({key: "importFileTooLarge"});
+      return;
+    }
+    const text = await file.text();
+    if (typeof text !== "string" || !text.trim()) {
+      setDownloadsStatus({key: "urlsRequired"});
+      return;
+    }
+    const data = await api("/api/downloads/import_text", {text});
+    useSnapshot(data);
+    setDownloadsStatus(data.message ? {raw: data.message} : null);
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: error && error.message ? error.message : t("requestFailed")});
+  } finally {
+    if (input) input.value = "";
   }
 }
 
@@ -3605,6 +3837,377 @@ function saveMinFreePref() {
   savePref("minimum_free_gb", value);
 }
 
+function updateLatestLabel(data) {
+  const latest = data && data.latest && typeof data.latest === "object" ? data.latest : {};
+  const tag = typeof latest.tag === "string" ? latest.tag : "";
+  const version = typeof latest.version === "string" ? latest.version : "";
+  return tag || version;
+}
+
+function updateCurrentLabel(data) {
+  if (data && typeof data.current_label === "string" && data.current_label) return data.current_label;
+  const version = data && typeof data.current_version === "string" ? data.current_version : "";
+  return version ? ("v" + version.replace(/^v/i, "")) : "";
+}
+
+function updatePhase(data) {
+  return data && typeof data.phase === "string" ? data.phase : "idle";
+}
+
+function clearUpdatePoll() {
+  if (state.updatePollTimer !== null) { clearTimeout(state.updatePollTimer); state.updatePollTimer = null; }
+}
+
+function renderUpdateBanner(data, phase) {
+  const banner = $("updateBanner");
+  const textNode = $("updateBannerText");
+  const installBtn = $("updateBannerInstall");
+  const laterBtn = $("updateBannerLater");
+  if (!banner || !textNode || !installBtn || !laterBtn) return;
+  let text = "";
+  let show = false;
+  let showButtons = false;
+  const latest = updateLatestLabel(data);
+  const current = updateCurrentLabel(data);
+  if (phase === "downloading") {
+    show = true;
+    const total = Number(data && data.total) || 0;
+    const pct = Math.max(0, Math.min(100, Number(data && data.progress) || 0));
+    text = total > 0 ? t("updateDownloading", {pct}) : t("updateDownloadingUnknown");
+  } else if (phase === "restarting") {
+    show = true;
+    text = t("updateRestarting");
+  } else if (phase === "available") {
+    if (data && data.can_install !== false && !state.updateDismissed) {
+      show = true;
+      text = t("updateBannerText", {version: latest || current, current});
+      showButtons = true;
+    }
+  } else if (phase === "failed") {
+    if (data && data.available && data.can_install !== false && !state.updateDismissed) {
+      show = true;
+      text = data.error_kind === "install"
+        ? t("updateFailed")
+        : t("updateBannerText", {version: latest || current, current});
+      showButtons = true;
+    }
+  }
+  banner.hidden = !show;
+  if (show) setText(textNode, text);
+  installBtn.hidden = !showButtons;
+  laterBtn.hidden = !showButtons;
+  installBtn.disabled = Boolean(state.updateBusy) || phase === "downloading" || phase === "restarting";
+}
+
+function renderUpdateState() {
+  const data = state.update && typeof state.update === "object" ? state.update : null;
+  const phase = updatePhase(data);
+  const busyPhase = phase === "checking" || phase === "downloading" || phase === "restarting";
+  const versionNode = $("updateVersion");
+  const statusNode = $("updateStatus");
+  const checkBtn = $("updateCheck");
+  const installBtn = $("updateInstall");
+  const notes = $("updateNotes");
+  const progressWrap = $("updateProgressWrap");
+  const progress = $("updateProgress");
+  if (versionNode) {
+    const current = data ? updateCurrentLabel(data) : "";
+    setText(versionNode, current ? t("updateCurrent", {version: current}) : "");
+  }
+  let status = "";
+  let showInstall = false;
+  let showProgress = false;
+  if (data) {
+    const latest = updateLatestLabel(data) || updateCurrentLabel(data);
+    if (phase === "checking") status = t("updateChecking");
+    else if (phase === "uptodate") status = t("updateUpToDate");
+    else if (phase === "available") {
+      status = t("updateAvailable", {version: latest});
+      if (data.can_install === false) status += " " + t("updateUnsupported");
+      else showInstall = true;
+    } else if (phase === "downloading") {
+      showProgress = true;
+      const total = Number(data.total) || 0;
+      const pct = Math.max(0, Math.min(100, Number(data.progress) || 0));
+      status = total > 0 ? t("updateDownloading", {pct}) : t("updateDownloadingUnknown");
+    } else if (phase === "restarting") {
+      showProgress = true;
+      status = t("updateRestarting");
+    } else if (phase === "failed") {
+      status = data.error_kind === "check" ? t("updateCheckFailed") : t("updateFailed");
+      if (data.available && data.can_install !== false) showInstall = true;
+    }
+  }
+  setText(statusNode, status);
+  if (checkBtn) checkBtn.disabled = busyPhase || Boolean(state.updateBusy);
+  if (installBtn) {
+    installBtn.hidden = !showInstall || busyPhase;
+    installBtn.disabled = Boolean(state.updateBusy) || busyPhase;
+  }
+  if (progressWrap) progressWrap.hidden = !showProgress;
+  if (progress) {
+    const pct = showProgress ? Math.max(0, Math.min(100, Number(data && data.progress) || 0)) : 0;
+    progress.value = pct;
+    progress.setAttribute("aria-valuetext", String(pct) + "%");
+  }
+  if (notes) {
+    const raw = data && data.latest && typeof data.latest === "object" && typeof data.latest.notes === "string" ? data.latest.notes.trim() : "";
+    const showNotes = Boolean(raw) && (phase === "available" || phase === "downloading" || phase === "restarting");
+    notes.hidden = !showNotes;
+    if (showNotes) setText(notes, t("updateNotesLabel") + "\n" + raw);
+  }
+  renderUpdateBanner(data, phase);
+}
+
+function scheduleUpdatePoll() {
+  clearUpdatePoll();
+  const phase = updatePhase(state.update);
+  const checking = phase === "checking" && !state.updateBusy;
+  if (phase !== "downloading" && phase !== "restarting" && !checking) {
+    state.updateCheckPolls = 0;
+    return;
+  }
+  if (!state.token || state.authStopped) return;
+  let delay = 500;
+  if (checking) {
+    // Another client (phone/tab) is running the check: poll until it ends.
+    state.updateCheckPolls = (Number(state.updateCheckPolls) || 0) + 1;
+    if (state.updateCheckPolls > 25) {
+      state.updateCheckPolls = 0;
+      state.update = Object.assign({}, state.update || {}, {phase: "failed", error_kind: "check", error: "check_failed"});
+      renderUpdateState();
+      return;
+    }
+    delay = 700;
+  } else {
+    state.updateCheckPolls = 0;
+  }
+  state.updatePollTimer = setTimeout(() => { state.updatePollTimer = null; pollUpdateState(); }, delay);
+}
+
+async function pollUpdateState() {
+  if (!state.token || state.authStopped) return;
+  if (state.updatePollBusy) { scheduleUpdatePoll(); return; }
+  state.updatePollBusy = true;
+  const wasRestarting = updatePhase(state.update) === "restarting";
+  try {
+    const data = await api("/api/update/state", {});
+    if (data && typeof data === "object") {
+      state.update = data;
+      renderUpdateState();
+    }
+  } catch (error) {
+    if (error && error.auth) return;
+    if (wasRestarting) {
+      state.updatePollTimer = setTimeout(() => { state.updatePollTimer = null; pollUpdateState(); }, 1200);
+      return;
+    }
+  } finally {
+    state.updatePollBusy = false;
+  }
+  scheduleUpdatePoll();
+}
+
+function applyUpdateState(data) {
+  if (!data || typeof data !== "object") return;
+  state.update = data;
+  renderUpdateState();
+  scheduleUpdatePoll();
+}
+
+async function checkForUpdates() {
+  if (!state.token || state.authStopped || state.updateBusy) return;
+  const phase = updatePhase(state.update);
+  if (phase === "downloading" || phase === "restarting") return;
+  state.updateBusy = true;
+  const previous = state.update && typeof state.update === "object" ? state.update : {};
+  state.update = Object.assign({}, previous, {phase: "checking", error: "", error_kind: ""});
+  state.updateDismissed = false;
+  renderUpdateState();
+  try {
+    const data = await api("/api/update/check", {});
+    if (data && typeof data === "object") {
+      state.update = data;
+      state.updateDismissed = false;
+    }
+    renderUpdateState();
+    scheduleUpdatePoll();
+  } catch (error) {
+    if (!error.auth) {
+      state.update = Object.assign({}, previous, {phase: "failed", error_kind: "check", error: "check_failed"});
+      renderUpdateState();
+    }
+  } finally {
+    state.updateBusy = false;
+    renderUpdateState();
+    scheduleUpdatePoll();
+  }
+}
+
+async function installUpdate() {
+  if (!state.token || state.authStopped || state.updateBusy) return;
+  const phase = updatePhase(state.update);
+  if (phase === "downloading" || phase === "restarting") return;
+  if (state.update && state.update.can_install === false) {
+    renderUpdateState();
+    return;
+  }
+  state.updateBusy = true;
+  renderUpdateState();
+  try {
+    const data = await api("/api/update/install", {});
+    if (data && data.state && typeof data.state === "object") {
+      state.update = data.state;
+      renderUpdateState();
+    }
+    if (data && data.ok === false) {
+      const reason = typeof data.reason === "string" ? data.reason : "";
+      if (reason === "not_frozen") {
+        state.update = Object.assign({}, state.update || {}, {phase: "available", available: true, can_install: false});
+        renderUpdateState();
+      } else if (reason === "busy" || reason === "no_update") {
+        renderUpdateState();
+      } else {
+        state.update = Object.assign({}, state.update || {}, {phase: "failed", error_kind: "install", error: reason || "install_failed"});
+        renderUpdateState();
+      }
+    }
+    scheduleUpdatePoll();
+  } catch (error) {
+    if (!error.auth) {
+      state.update = Object.assign({}, state.update || {}, {phase: "failed", error_kind: "install", error: "install_failed"});
+      renderUpdateState();
+    }
+  } finally {
+    state.updateBusy = false;
+    renderUpdateState();
+    scheduleUpdatePoll();
+  }
+}
+
+function dismissUpdateBanner() {
+  state.updateDismissed = true;
+  renderUpdateState();
+}
+
+async function loadUpdateState() {
+  if (!state.token || state.authStopped) return;
+  try {
+    const data = await api("/api/update/state", {});
+    if (data && typeof data === "object") {
+      state.update = data;
+      renderUpdateState();
+    }
+    const phase = updatePhase(state.update);
+    if (phase === "downloading" || phase === "restarting") scheduleUpdatePoll();
+    else checkForUpdates();
+  } catch (error) {
+    if (error && error.auth) return;
+    checkForUpdates();
+  }
+}
+
+function renderRemoteState() {
+  const data = state.remote && typeof state.remote === "object" ? state.remote : null;
+  const loaded = Boolean(data);
+  const enabledNode = $("remoteEnabled");
+  const portNode = $("remotePort");
+  const saveBtn = $("remoteSave");
+  const refreshBtn = $("remoteRefresh");
+  if (enabledNode) {
+    if (!state.remoteBusy) enabledNode.checked = Boolean(data && data.enabled);
+    enabledNode.disabled = !loaded || Boolean(state.remoteBusy);
+  }
+  if (portNode) {
+    if (data && document.activeElement !== portNode) {
+      portNode.value = String(Number(data.port) || 8787);
+    }
+    portNode.disabled = !loaded || Boolean(state.remoteBusy);
+  }
+  if (saveBtn) saveBtn.disabled = !loaded || Boolean(state.remoteBusy);
+  if (refreshBtn) refreshBtn.disabled = Boolean(state.remoteBusy);
+  let status = state.remoteNotice || "";
+  if (!status && data) {
+    const port = Number(data.port) || 0;
+    if (data.running) status = t("remoteRunning", {port});
+    else if (data.enabled && data.error === "bind_failed") status = t("remoteBindFailed", {port});
+    else status = t("remoteStopped");
+    if (data.save_error === "save_failed") {
+      status = (status ? status + " " : "") + t("remoteSaveFailed");
+    }
+  }
+  setText($("remoteStatus"), status);
+  const token = data && typeof data.token === "string" ? data.token : "";
+  const links = [];
+  if (window.location.protocol === "https:" && token) {
+    links.push(window.location.origin + "/#t=" + token);
+  }
+  if (data && Array.isArray(data.links)) {
+    for (const link of data.links) {
+      if (typeof link === "string" && link && !links.includes(link)) links.push(link);
+    }
+  }
+  const linksNode = $("remoteLinks");
+  if (linksNode) {
+    const frag = document.createDocumentFragment();
+    for (const link of links) frag.append(el("code", "remote-link", link));
+    linksNode.replaceChildren(frag);
+  }
+  const emptyNode = $("remoteEmpty");
+  if (emptyNode) emptyNode.hidden = !(data && data.running && links.length === 0);
+  const tokenRow = $("remoteTokenRow");
+  const showToken = Boolean(token) && Boolean(data && (data.enabled || data.running));
+  if (tokenRow) tokenRow.hidden = !showToken;
+  setText($("remoteToken"), showToken ? token : "");
+}
+
+function applyRemoteState(data) {
+  if (data && typeof data === "object") {
+    state.remote = data;
+    state.remoteNotice = "";
+  }
+  renderRemoteState();
+}
+
+async function loadRemoteState() {
+  if (!state.token || state.authStopped || state.remoteBusy) return;
+  try {
+    const data = await api("/api/remote/state", {});
+    state.remoteLoaded = true;
+    applyRemoteState(data);
+  } catch (error) {
+    if (!error.auth) {
+      state.remoteNotice = error.message || t("requestFailed");
+      renderRemoteState();
+    }
+  }
+}
+
+async function saveRemoteConfig() {
+  if (!state.token || state.authStopped || state.remoteBusy) return;
+  if (!state.remote) return;
+  const enabled = Boolean($("remoteEnabled").checked);
+  const raw = String($("remotePort").value || "").trim();
+  const port = Number(raw);
+  if (!raw || !Number.isInteger(port) || port < 1024 || port > 65535) {
+    state.remoteNotice = t("remoteInvalidPort");
+    renderRemoteState();
+    return;
+  }
+  state.remoteNotice = "";
+  state.remoteBusy = true;
+  renderRemoteState();
+  try {
+    const data = await api("/api/remote/config", {enabled, port});
+    applyRemoteState(data);
+  } catch (error) {
+    if (!error.auth) state.remoteNotice = error.message || t("requestFailed");
+  } finally {
+    state.remoteBusy = false;
+    renderRemoteState();
+  }
+}
+
 function saveProxyAction() { savePref("proxy_url", $("prefProxyUrl").value.trim()); }
 function useSystemProxyAction() { savePref("proxy_mode", "system"); }
 function clearProxyAction() { savePref("proxy_url", ""); }
@@ -3679,6 +4282,12 @@ async function openFolderAction() {
 function setupDesktopBridge() {
   const bridge = window.pywebview && window.pywebview.api;
   if (!bridge) return;
+  const fallbackButton = $("importUrls");
+  if (fallbackButton && importUrlsFallback) {
+    fallbackButton.removeEventListener("click", importUrlsFallback);
+    importUrlsFallback = null;
+    delete fallbackButton.dataset.fallback;
+  }
   const bind = (button, method, handler) => {
     if (!button || typeof bridge[method] !== "function") return;
     button.hidden = false;
@@ -3959,6 +4568,7 @@ async function playWatchSource(index) {
     setting: true,
     playbackRate: true,
     aspectRatio: true,
+    playsInline: true,
     fullscreen: true,
     fullscreenWeb: true,
     miniProgressBar: true,
@@ -4641,6 +5251,7 @@ function switchTab(name) {
   if (name === "watcher" && state.token && !state.authStopped) openWatcherTab();
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
   if (name === "settings" && state.token && !state.authStopped) loadClashStatus();
+  if (name === "settings" && state.token && !state.authStopped) loadRemoteState();
 }
 
 function bindEvents() {
@@ -4685,6 +5296,7 @@ function bindEvents() {
   $("clearList").addEventListener("click", handleClearList);
   $("pasteUrls").addEventListener("click", handlePasteUrls);
   $("exportQueue").addEventListener("click", handleExportQueue);
+  $("importUrlsInput").addEventListener("change", handleImportUrlsFile);
   for (const chip of $("dlFilters").querySelectorAll(".filter-chip")) {
     chip.addEventListener("click", () => {
       const filter = typeof chip.dataset.filter === "string" ? chip.dataset.filter : "all";
@@ -4767,6 +5379,18 @@ function bindEvents() {
     if (document.hidden) { clearPollTimer(); return; }
     if (state.tab === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
   });
+  window.addEventListener("hashchange", () => {
+    // Opening a fresh pairing link in the same tab/tab-app only fires a hash
+    // change; reload so boot() consumes the new token.
+    if (parseLaunchHash().token) window.location.reload();
+  });
+  $("updateCheck").addEventListener("click", () => { checkForUpdates(); });
+  $("updateInstall").addEventListener("click", () => { installUpdate(); });
+  $("updateBannerInstall").addEventListener("click", () => { installUpdate(); });
+  $("updateBannerLater").addEventListener("click", dismissUpdateBanner);
+  $("remoteSave").addEventListener("click", () => { saveRemoteConfig(); });
+  $("remoteRefresh").addEventListener("click", () => { loadRemoteState(); });
+  $("remoteEnabled").addEventListener("change", () => { saveRemoteConfig(); });
   $("clashSave").addEventListener("click", saveClashPrefs);
   $("clashRefresh").addEventListener("click", () => { loadClashStatus(); });
   $("clashTest").addEventListener("click", runClashTest);
@@ -4805,11 +5429,27 @@ async function boot() {
   bindEvents();
   const launch = parseLaunchHash();
   eraseHash();
-  if (!launch.token) { setAuthBanner({key: "noToken"}); return; }
-  state.token = launch.token;
+  const initialToken = launch.token || readSavedToken();
+  if (!initialToken) { setAuthBanner({key: "noToken"}); return; }
+  state.token = initialToken;
   state.initialUrl = launch.url;
+  registerServiceWorker();
   try {
-    const data = await api("/api/bootstrap", {});
+    let data;
+    try {
+      data = await api("/api/bootstrap", {});
+    } catch (error) {
+      // A stale pairing link must not break an already-saved token; retry
+      // with the stored token before showing the auth banner.
+      const saved = readSavedToken();
+      if (!error.auth || !launch.token || !saved || saved === launch.token) throw error;
+      state.authStopped = false;
+      state.pollStopped = false;
+      state.token = saved;
+      setAuthBanner(null);
+      data = await api("/api/bootstrap", {});
+    }
+    saveToken(state.token);
     state.lang = normalizeLang(data.lang);
     state.langCode = typeof data.lang === "string" && data.lang ? data.lang : state.lang;
     state.sites = Array.isArray(data.sites) ? data.sites : [];
@@ -4826,6 +5466,7 @@ async function boot() {
     syncPrefInputs();
     scheduleClashAuto();
     setupDesktopBridge();
+    setupImportUrlsFallback();
     applyDownloads(data.downloads);
     if (state.initialUrl) {
       $("urlInput").value = state.initialUrl;
@@ -4839,6 +5480,7 @@ async function boot() {
       if (first) selectSite(first.key);
     }
     runSpeedTest();
+    loadUpdateState();
   } catch (error) {
     if (!error.auth) setAuthBanner({raw: error.message});
   }

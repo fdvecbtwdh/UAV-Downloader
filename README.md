@@ -38,6 +38,8 @@
 - **站内看片页**：点浏览卡片或历史记录的「观看」不再跳转系统浏览器，而是在应用内打开仿 hanime1.me 风格的详情页：内嵌 ArtPlayer 5.4.0 播放器（MIT；Hanime1 多清晰度 MP4 可在画质菜单切换，JableTV、MissAV、SupJav、Huangguo 的 HLS 经同源媒体中转由内置 hls.js 播放，均支持倍速、画中画/网页全屏/全屏与拖动进度）、标题、播放量/点赞/上传者/日期/时长、可点击搜索的类型与标签、可展开简介以及相关推荐；提供「返回」「预览 ↗」（在源站打开）和「下载」（原站的下载链接已替换为应用内下载按钮）。媒体中转只代理本次解析出的播放与分片地址（带上站点所需的 Referer/Origin/CDN 鉴权头），HLS 播放列表会改写成同源随机令牌路径；配套后端为 `src/uav_downloader/web/watch.py`，内置 ArtPlayer 5.4.0（MIT）与 hls.js 1.7.4（Apache-2.0，见 `THIRD_PARTY_NOTICES.md`）。
 - **浏览页首页探索与站点筛选**：切换站点时先展示站点首页的探索内容（Hanime1、JableTV、MissAV 的首页推荐行，可横向滚动并「查看全部」；Huangguo/SupJav 回退到分类列表），并按照原站提供筛选：Hanime1 的类型、可搜索多选标签、排序方式、发布日期与时长；JableTV 的热门时间与分组标签；MissAV 的搜索分类与排序；同时保留搜索框、分类与分页。
 - **Watcher 合并进桌面程序**：原来单独的 `UAV_Watcher.exe` 不再作为独立软件发布，定时追踪功能迁入浏览器界面的「追踪」标签页：选择五个站点/分类、默认与站点单独的保存目录/基准日期、MissAV 版本偏好、自动字幕、黄果合集、扫描计划（间隔小时或每日定时）、开始/停止监控、立即检查、实时状态/进度与日志；继续使用原来的 Watcher 状态目录（可写的 `.uav-watcher` 或 `%APPDATA%\UAV Downloader\watch` 中的 `config.json` / `seen.json`），已配置的分类和记录会自动继承；清晰度/文件名/线程/限速/识别质量/代理/主题/语言与浏览页共用设置页；程序退出时会安全停止监控线程。旧 Tk 版 `uav-watcher` 命令保留供源码/兼容使用，但发布包只提供单个 `UAV_Browser.exe`。
+- **自动更新**：启动后在后台检查本仓库 [GitHub Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases) 的最新构建（发布标签 `auto-<N>`，打包时会把构建号写入程序）；有新版本时页面顶部弹出提示，也可在「设置 → 更新」手动检查。点击「立即更新」会下载最新 `UAV_Browser.exe`（发布中带有 `UAV_SHA256SUMS.txt` 时先校验 SHA-256）、替换当前程序并自动重启。仅在打包版 `UAV_Browser.exe` 中可安装，源码运行只会提示有新版本。
+- **手机访问与 PWA**：设置 → 手机 / 远程访问 可启用第二个局域网/Tailscale 监听端口（默认 8787），全部 API 都要求配对访问令牌，远端监听同样拒绝跨源请求，本地窗口监听仍只接受回环 Host；设置页显示带令牌的配对链接与令牌。手机浏览器打开链接即可使用同一套浏览、看片、下载、库存、历史、Watcher 与设置界面（解析、媒体中转、下载、字幕与定时追踪仍由电脑执行，电脑关机后不可用）。界面新增 PWA manifest、Service Worker、图标与手机响应式/触摸布局（两列封面、可横向滚动的标签栏、更大的触控按钮与安全区适配），支持导出队列下载与在手机浏览器选择 URL 文件导入，远程控制台播放使用同源 HLS 中转并在 iOS 上回退原生 HLS。
 - **库存**：扫描下载目录里的视频，用队列与本地索引补全标题、站点、分辨率，自动补齐缺失封面，可「播放」或「打开文件夹」。
 - **历史**：记录你在浏览页打开过的视频（标题、站点、封面、观看时间），按最近观看排序，可搜索、重新观看、直接下载或清空；保存在 `%APPDATA%\UAV Downloader\watch_history.json`（最多 300 条，按网址去重）。
 - **全部重试**：一键重排未完成、失败、暂停、取消，以及「已下载但带字幕失败」的条目。
@@ -63,6 +65,15 @@ uav-browser --nogui --url "..." -o D:\videos         # 无界面下载（同上�
 - 代理：设置 → 代理选「使用 Windows 系统代理」（如 Clash）或手填地址；`direct` 为直连。
 - 常用偏好：`ui_mode`（`video`/`lite`）、`fast_engine` / `fast_connections`、`clash_mode`（`auto`/`http`/`pipe`）、`clash_controller`、`clash_timeout_ms`、`clash_auto_minutes`、`clash_enabled` / `clash_deep_check`（默认 `true`）。
 
+## 手机 / PWA 使用
+
+1. 在电脑上启动 `UAV_Browser.exe`（或 `uav-browser`），打开「设置 → 手机 / 远程访问」。
+2. 勾选「启用手机/远程访问」，按需修改端口（默认 8787）并保存；设置页会列出局域网地址的配对链接（形如 `http://192.168.x.x:8787/#t=<令牌>`）。端口首次监听时 Windows 防火墙可能询问，只需勾选「专用网络」放行。
+3. 手机与电脑在同一 Wi-Fi/局域网，或都加入 Tailscale 后，用手机浏览器打开配对链接即可。访问令牌保存在 `%APPDATA%\UAV Downloader\remote_access.json` 并会在下次启动继续生效；浏览器会为本机记住令牌，之后可直接打开地址（清除站点数据后需重新打开配对链接；共用设备请勿保留令牌）。
+4. 想在手机上像 App 一样安装：需要 HTTPS（浏览器只允许安全上下文注册 Service Worker/PWA）。例如用 `tailscale serve` 把本机端口发布成 HTTPS，打开 `https://<你的 Tailscale 主机名>/#t=<设置页显示的令牌>` 后在 Chrome 菜单选「添加到主屏幕」（设置页在 HTTPS 下打开时也会直接列出当前域名的 HTTPS 配对链接）。反向代理必须保留原始 Host 请求头（Tailscale Serve 会保留），否则 Origin 与 Host 不一致的 POST 会被拒绝。
+5. 安全提示：不要在公网直接转发该端口；远程访问使用 Bearer 令牌、无 Cookie、无 CORS，并拒绝跨源 Origin。文件选择/打开文件夹等桌面桥接按钮在手机上会自动隐藏，手机使用文本输入、URL 文件导入与队列导出下载。
+6. 电脑端功能保持不变：桌面窗口仍使用随机回环令牌与原有布局；只有窄屏/触屏设备才应用移动端样式。
+
 ## 测试
 
 ```powershell
@@ -70,7 +81,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_web_watcher.py`（HTML Watcher 后端）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）。
+- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_web_watcher.py`（HTML Watcher 后端）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）、`tests/test_web_update.py`（自动更新）、`tests/test_web_remote.py`（手机访问与 PWA）。
 - `tests/` 下其余文件为上游原有测试。
 
 ## Stars 与项目活动

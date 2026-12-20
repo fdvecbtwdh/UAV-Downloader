@@ -3,7 +3,9 @@ import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import re
+import socket
 import threading
 from urllib.parse import urlsplit
 
@@ -26,9 +28,25 @@ class BoundedServer(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 16
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, exclusive_address=False, **kwargs):
+        self.exclusive_address = bool(exclusive_address)
+        # On Windows SO_REUSEADDR lets another local process bind an
+        # all-interfaces port; keep quick-restart reuse for the loopback
+        # desktop listener only.
+        self.allow_reuse_address = (
+            not self.exclusive_address) or os.name != 'nt'
         self.slots = threading.BoundedSemaphore(24)
         super().__init__(*args, **kwargs)
+
+    def server_bind(self):
+        if (self.exclusive_address
+                and hasattr(socket, 'SO_EXCLUSIVEADDRUSE')):
+            try:
+                self.socket.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        super().server_bind()
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):

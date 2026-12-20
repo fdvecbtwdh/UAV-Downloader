@@ -184,6 +184,13 @@ def _app_url(server, token: str, url: str = '') -> str:
     return base
 
 
+def _set_exit_callback(service, callback) -> None:
+    try:
+        service.set_exit_callback(callback)
+    except Exception:
+        pass
+
+
 def _run_window(app_url: str, service) -> None:
     """Block until the pywebview window is closed."""
     import webview
@@ -193,7 +200,33 @@ def _run_window(app_url: str, service) -> None:
         _title(), app_url, width=1280, height=820,
         min_size=(980, 680), js_api=api)
     api._window = window
-    webview.start()
+    exited = threading.Event()
+
+    def _close_for_update():
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+        def _guard():
+            # If the GUI loop does not stop, the batch helper cannot replace the
+            # locked executable.  Force the process out after a short grace.
+            if not exited.wait(8):
+                try:
+                    os._exit(0)
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=_guard, daemon=True, name='uav-update-exit-guard').start()
+
+    # A completed self-update closes the window so the batch helper can
+    # replace the running UAV_Browser.exe and start the new build.
+    _set_exit_callback(service, _close_for_update)
+    try:
+        webview.start()
+    finally:
+        exited.set()
 
 
 def _run_browser(app_url: str, *, opener=None, stop: threading.Event | None = None) -> None:
@@ -212,14 +245,20 @@ def run(url: str = '', dest: str = 'download', *, mode: str = 'auto',
     from uav_downloader.web.desktop_service import DesktopService
 
     service = service if service is not None else DesktopService(dest=dest)
+    stop_event = stop if stop is not None else threading.Event()
     token = secrets.token_urlsafe(32)
     server = make_server(service, token)
     _serve_in_background(server)
     # A non-empty `url` deep-links the SPA (prefills the Downloads URL box).
     app_url = _app_url(server, token, url)
     try:
+        try:
+            service.remote_start_if_enabled()
+        except Exception:
+            pass
         if mode == 'browser':
-            _run_browser(app_url, opener=opener, stop=stop)
+            _set_exit_callback(service, stop_event.set)
+            _run_browser(app_url, opener=opener, stop=stop_event)
         elif mode == 'window':
             try:
                 _run_window(app_url, service)
@@ -232,7 +271,8 @@ def run(url: str = '', dest: str = 'download', *, mode: str = 'auto',
             except Exception as exc:
                 print(f'pywebview unavailable ({exc}); falling back to the browser UI.',
                       file=sys.stderr, flush=True)
-                _run_browser(app_url, opener=opener, stop=stop)
+                _set_exit_callback(service, stop_event.set)
+                _run_browser(app_url, opener=opener, stop=stop_event)
         return 0
     except KeyboardInterrupt:
         return 0

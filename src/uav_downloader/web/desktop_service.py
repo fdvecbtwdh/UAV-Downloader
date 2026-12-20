@@ -286,6 +286,7 @@ class DesktopService:
         self._clash_job = None
         self._clash_info_cache = None
         self._watch = watch_module.WatchService()
+        self._watcher = None
 
         try:
             from uav_downloader.sites.base import set_resolution_pref, speed_limiter
@@ -305,6 +306,11 @@ class DesktopService:
     def shutdown(self):
         try:
             self._save()
+        except Exception:
+            pass
+        try:
+            if self._watcher is not None:
+                self._watcher.shutdown()
         except Exception:
             pass
         try:
@@ -451,6 +457,33 @@ class DesktopService:
 
     def media_get(self, sid, token, range_header=''):
         return self._watch.media_get(sid, token, range_header)
+
+    # ── Watcher (merged scheduled auto-download) ────────────────────
+    def _watcher_service(self):
+        if self._watcher is None:
+            from uav_downloader.web import watcher as watcher_module
+            self._watcher = watcher_module.WatcherService()
+        return self._watcher
+
+    def watcher_catalog(self) -> dict:
+        return self._watcher_service().catalog()
+
+    def watcher_state(self, since=0) -> dict:
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ValueError('Invalid watcher log cursor')
+        return self._watcher_service().state(since)
+
+    def watcher_config(self, patch: dict) -> dict:
+        return self._watcher_service().save_config(patch)
+
+    def watcher_start(self) -> dict:
+        return self._watcher_service().start()
+
+    def watcher_stop(self) -> dict:
+        return self._watcher_service().stop()
+
+    def watcher_scan_now(self) -> dict:
+        return self._watcher_service().scan_now()
 
     # ── Library ─────────────────────────────────────────────────────
     def library(self) -> dict:

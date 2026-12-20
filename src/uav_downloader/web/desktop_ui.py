@@ -14,6 +14,7 @@ HTML = r'''<!doctype html>
 <button type="button" class="tab-btn" role="tab" id="tabDownloads" data-tab="downloads" aria-controls="viewDownloads" aria-selected="false" data-i18n="tabDownloads">Downloads</button>
 <button type="button" class="tab-btn" role="tab" id="tabLibrary" data-tab="library" aria-controls="viewLibrary" aria-selected="false" data-i18n="tabLibrary">Library</button>
 <button type="button" class="tab-btn" role="tab" id="tabHistory" data-tab="history" aria-controls="viewHistory" aria-selected="false" data-i18n="tabHistory">History</button>
+<button type="button" class="tab-btn" role="tab" id="tabWatcher" data-tab="watcher" aria-controls="viewWatcher" aria-selected="false" data-i18n="tabWatcher">Watcher</button>
 <button type="button" class="tab-btn" role="tab" id="tabSettings" data-tab="settings" aria-controls="viewSettings" aria-selected="false" data-i18n="tabSettings">Settings</button>
 </nav>
 <button type="button" id="uiModeToggle" class="mode-toggle" aria-pressed="false" data-i18n="lowTrafficMode">Low-traffic mode</button>
@@ -159,6 +160,85 @@ HTML = r'''<!doctype html>
 <h2 class="panel-title" data-i18n="watchRelated">Related videos</h2>
 <div id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"></div>
 </section>
+</section>
+<section id="viewWatcher" class="view watcher-view" hidden>
+<div class="watcher-actions">
+<button type="button" id="watcherStart" class="primary" data-i18n="watcherStart">Start monitoring</button>
+<button type="button" id="watcherStop" data-i18n="watcherStop">Stop</button>
+<button type="button" id="watcherScanNow" data-i18n="watcherScanNow">Check now</button>
+<button type="button" id="watcherSave" data-i18n="save">Save</button>
+</div>
+<p id="watcherStatus" class="status-line" role="status" aria-live="polite"></p>
+<p id="watcherScheduleSummary" class="counts-line"></p>
+<div id="watcherProgressPanel" class="panel watcher-progress-panel" hidden>
+<h2 id="watcherProgressTitle" class="watcher-progress-title"></h2>
+<progress id="watcherProgressBar" max="100" value="0"></progress>
+<p id="watcherProgressInfo" class="counts-line"></p>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="watcherSettingsHeading">Watcher settings</h2>
+<div class="field">
+<label class="field-label" for="watcherOutput" data-i18n="watcherOutputLabel">Save videos to</label>
+<div class="inline-row"><input id="watcherOutput" type="text" spellcheck="false">
+<button type="button" id="watcherChooseFolder" data-i18n="browseShort" hidden>Browse…</button></div>
+</div>
+<div class="field">
+<label class="field-label" for="watcherBaseline" data-i18n="watcherBaselineLabel">Baseline date</label>
+<input id="watcherBaseline" type="date">
+<p class="hint" data-i18n="watcherBaselineHint">Only videos on or after this date are downloaded.</p>
+</div>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="watcherVersion" data-i18n="watcherVersionLabel">MissAV version preference</label>
+<select id="watcherVersion"><option value="chinese-subtitle" data-i18n="watcherVersionChinese">Chinese subtitle</option><option value="uncensored" data-i18n="watcherVersionUncensored">Uncensored</option><option value="standard" data-i18n="watcherVersionStandard">Standard</option><option value="english-subtitle" data-i18n="watcherVersionEnglish">English subtitle</option><option value="reducing-mosaic" data-i18n="watcherVersionReducingMosaic">Reducing mosaic</option><option value="all" data-i18n="watcherVersionAll">All versions</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="watcherSubtitle" data-i18n="subtitleLabel">Subtitle</label>
+<select id="watcherSubtitle"><option value="none" data-i18n="subtitleNone">Off</option><option value="ja" data-i18n="subtitleJa">Japanese (JA)</option><option value="en" data-i18n="subtitleEn">English (EN)</option><option value="zh" data-i18n="subtitleZh">Chinese (ZH)</option><option value="all" data-i18n="subtitleAll">JA+EN+ZH (all)</option></select>
+</div>
+</div>
+<div class="field">
+<label class="check-line" for="watcherHuangguoCollection"><input id="watcherHuangguoCollection" type="checkbox"><span data-i18n="watcherHuangguoCollection">Download Huangguo series as a collection</span></label>
+</div>
+<div class="field">
+<span class="field-label" data-i18n="watcherSiteOverrides">Per-site folder/date overrides</span>
+<div id="watcherSiteOverrides" class="watcher-site-overrides"></div>
+</div>
+<h2 class="panel-title" data-i18n="watcherScheduleHeading">Scan schedule</h2>
+<div class="settings-grid">
+<div class="field">
+<label class="field-label" for="watcherScheduleMode" data-i18n="watcherScheduleModeLabel">Schedule mode</label>
+<select id="watcherScheduleMode"><option value="interval" data-i18n="watcherScheduleInterval">Every N hours</option><option value="daily" data-i18n="watcherScheduleDaily">Daily at</option></select>
+</div>
+<div class="field">
+<label class="field-label" for="watcherScheduleHours" data-i18n="watcherScheduleHoursLabel">Interval (hours, 1–168)</label>
+<input id="watcherScheduleHours" type="number" min="1" max="168" step="1">
+</div>
+<div class="field">
+<label class="field-label" for="watcherScheduleTime" data-i18n="watcherScheduleTimeLabel">Local time (HH:MM)</label>
+<input id="watcherScheduleTime" type="text" spellcheck="false" placeholder="HH:MM">
+</div>
+</div>
+<p id="watcherNextScan" class="counts-line"></p>
+<p id="watcherSharedHint" class="hint" data-i18n="watcherSharedHint">Resolution, filename mode, workers, speed limit, recognition quality, proxy, theme and language are shared with the browser and configured in Settings.</p>
+<div class="inline-row">
+<button type="button" id="watcherOpenSettings" data-i18n="watcherOpenSettings">Open Settings</button>
+</div>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="watcherCategoriesHeading">Categories to watch</h2>
+<div class="lib-toolbar">
+<input id="watcherCategorySearch" type="search" autocomplete="off" spellcheck="false" placeholder="Filter categories…" data-i18n-placeholder="watcherCategorySearchPlaceholder">
+<span id="watcherSelectedCount" class="counts-line"></span>
+</div>
+<div id="watcherSiteTabs" class="chips watcher-site-tabs"></div>
+<div id="watcherCategoryList" class="watcher-category-list"></div>
+<p id="watcherCategoryEmpty" class="hint" data-i18n="watcherCategoryEmpty" hidden>No matching categories.</p>
+</div>
+<div class="panel settings-panel">
+<h2 class="panel-title" data-i18n="watcherActivityHeading">Activity</h2>
+<pre id="watcherLog" class="watcher-log" role="log" aria-live="polite"></pre>
+</div>
 </section>
 <section id="viewSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
 <div class="panel settings-panel">
@@ -536,6 +616,26 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .watch-desc{margin:0;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 .watch-related{display:flex;flex-direction:column;gap:12px}
 .watch-related-card .video-title{min-height:auto;cursor:pointer}
+.watcher-view{display:flex;flex-direction:column;gap:16px}
+.watcher-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.watcher-progress-panel{display:flex;flex-direction:column;gap:8px}
+.watcher-progress-title{margin:0;font-size:.95rem;font-weight:700;overflow-wrap:anywhere}
+.watcher-site-overrides{display:flex;flex-direction:column;gap:8px}
+.watcher-site-override{display:grid;grid-template-columns:minmax(90px,auto) 1fr 160px;gap:8px;align-items:center}
+.watcher-site-name{font-weight:650;overflow-wrap:anywhere}
+.watcher-site-tabs{margin:0}
+.watcher-site-tab.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.watcher-site-tab.active:hover{background:var(--accent-hover)}
+.watcher-group{display:flex;flex-direction:column;gap:8px;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--card)}
+.watcher-group-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.watcher-group-head h3{margin:0 auto 0 0;font-size:.92rem;font-weight:700}
+.watcher-group-select{font-size:.78rem;padding:4px 10px}
+.watcher-targets{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px 12px;max-height:340px;overflow:auto}
+.watcher-target{font-weight:500;min-width:0}
+.watcher-target span{overflow-wrap:anywhere}
+.watcher-category-list{display:flex;flex-direction:column;gap:12px}
+.watcher-log{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--strip-bg);border:1px solid var(--border);border-radius:10px;padding:10px;color:var(--muted);margin:0}
+.watcher-log:empty{display:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
   .header-inner{padding:10px 14px;gap:10px}
@@ -638,7 +738,28 @@ const I18N = {
     "watchBack": "← Back", "watchSourceLabel": "Source", "watchRelated": "Related videos",
     "watchNoSource": "No playable source found.", "watchViews": "{n} views", "watchLikes": "{n} likes",
     "watchUploader": "Uploader: {name}", "watchDate": "Released: {date}", "watchDuration": "Duration: {duration}",
-    "hlsLoadFailed": "Could not load the video player."
+    "hlsLoadFailed": "Could not load the video player.",
+    "tabWatcher": "Watcher", "watcherStart": "Start monitoring", "watcherStop": "Stop", "watcherScanNow": "Check now",
+    "watcherSettingsHeading": "Watcher settings", "watcherOutputLabel": "Save videos to",
+    "watcherBaselineLabel": "Baseline date", "watcherBaselineHint": "Only videos on or after this date are downloaded.",
+    "watcherVersionLabel": "MissAV version preference", "watcherVersionChinese": "Chinese subtitle",
+    "watcherVersionUncensored": "Uncensored", "watcherVersionStandard": "Standard",
+    "watcherVersionEnglish": "English subtitle", "watcherVersionReducingMosaic": "Reducing mosaic",
+    "watcherVersionAll": "All versions", "watcherHuangguoCollection": "Download Huangguo series as a collection",
+    "watcherScheduleHeading": "Scan schedule", "watcherScheduleModeLabel": "Schedule mode",
+    "watcherScheduleInterval": "Every N hours", "watcherScheduleDaily": "Daily at",
+    "watcherScheduleHoursLabel": "Interval (hours, 1–168)", "watcherScheduleTimeLabel": "Local time (HH:MM)",
+    "watcherNextScan": "Next scan: {when}", "watcherDueNow": "Due now",
+    "watcherSharedHint": "Resolution, filename mode, workers, speed limit, recognition quality, proxy, theme and language are shared with the browser and configured in Settings.",
+    "watcherOpenSettings": "Open Settings", "watcherCategoriesHeading": "Categories to watch",
+    "watcherCategorySearchPlaceholder": "Filter categories…", "watcherSelectGroup": "Select all",
+    "watcherCategoryEmpty": "No matching categories.", "watcherActivityHeading": "Activity",
+    "watcherProgressIdle": "Idle", "watcherPreparing": "Preparing…", "watcherSubtitleProcessing": "Processing subtitles…",
+    "watcherScanProgress": "Scanning {site} · {category} (page {page}) · {count} candidates",
+    "watcherCandidates": "{n} candidate(s)", "watcherNoTargets": "Select at least one category.",
+    "watcherInvalidDate": "Baseline date must be YYYY-MM-DD.", "watcherInvalidHours": "Interval must be 1–168 hours.",
+    "watcherInvalidTime": "Time must be HH:MM.", "watcherSiteOverrides": "Per-site folder/date overrides",
+    "watcherSiteFolderPlaceholder": "Use default folder", "watcherSiteDatePlaceholder": "Use default date"
   },
   "zh": {
     "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabHistory": "历史", "tabSettings": "设置", "tabsLabel": "分区",
@@ -723,7 +844,28 @@ const I18N = {
     "watchBack": "← 返回", "watchSourceLabel": "清晰度", "watchRelated": "相关视频",
     "watchNoSource": "没有可用的播放源。", "watchViews": "{n} 次观看", "watchLikes": "{n} 个赞",
     "watchUploader": "上传者：{name}", "watchDate": "上架：{date}", "watchDuration": "时长：{duration}",
-    "hlsLoadFailed": "无法加载视频播放器。"
+    "hlsLoadFailed": "无法加载视频播放器。",
+    "tabWatcher": "追踪", "watcherStart": "开始监控", "watcherStop": "停止", "watcherScanNow": "立即检查",
+    "watcherSettingsHeading": "追踪设置", "watcherOutputLabel": "保存目录",
+    "watcherBaselineLabel": "基准日期", "watcherBaselineHint": "只下载该日期及之后的影片。",
+    "watcherVersionLabel": "MissAV 版本偏好", "watcherVersionChinese": "中文字幕",
+    "watcherVersionUncensored": "无码流出", "watcherVersionStandard": "标准版",
+    "watcherVersionEnglish": "英文字幕", "watcherVersionReducingMosaic": "破坏版",
+    "watcherVersionAll": "全部版本", "watcherHuangguoCollection": "黄果按合集下载",
+    "watcherScheduleHeading": "扫描计划", "watcherScheduleModeLabel": "计划模式",
+    "watcherScheduleInterval": "每隔（小时）", "watcherScheduleDaily": "每天定时",
+    "watcherScheduleHoursLabel": "间隔（小时，1–168）", "watcherScheduleTimeLabel": "本地时间（HH:MM）",
+    "watcherNextScan": "下次扫描：{when}", "watcherDueNow": "即将扫描",
+    "watcherSharedHint": "清晰度、命名方式、线程、限速、识别质量、代理、主题与语言与浏览页共用，请在设置页配置。",
+    "watcherOpenSettings": "打开设置", "watcherCategoriesHeading": "追踪分类",
+    "watcherCategorySearchPlaceholder": "筛选分类…", "watcherSelectGroup": "全选",
+    "watcherCategoryEmpty": "没有符合条件的分类。", "watcherActivityHeading": "活动日志",
+    "watcherProgressIdle": "空闲", "watcherPreparing": "准备中…", "watcherSubtitleProcessing": "正在处理字幕…",
+    "watcherScanProgress": "正在扫描 {site} · {category}（第 {page} 页）· 候选 {count} 个",
+    "watcherCandidates": "候选 {n} 个", "watcherNoTargets": "请至少选择一个分类。",
+    "watcherInvalidDate": "基准日期格式应为 YYYY-MM-DD。", "watcherInvalidHours": "间隔需为 1–168 小时。",
+    "watcherInvalidTime": "时间格式应为 HH:MM。", "watcherSiteOverrides": "站点单独目录/日期",
+    "watcherSiteFolderPlaceholder": "使用默认目录", "watcherSiteDatePlaceholder": "使用默认日期"
   }
 };
 
@@ -837,7 +979,20 @@ const state = {
   watchSeq: 0,
   watchHls: null,
   watchHlsPromise: null,
-  watchCoverUrl: null
+  watchCoverUrl: null,
+  watcherCatalog: null,
+  watcherCatalogLang: "",
+  watcherState: null,
+  watcherConfigLoaded: false,
+  watcherLogSeq: 0,
+  watcherLogLines: [],
+  watcherPollTimer: null,
+  watcherBusy: false,
+  watcherSite: "",
+  watcherSearch: "",
+  watcherSearchTimer: null,
+  watcherSelected: new Set(),
+  watcherSiteOverridesBuilt: false
 };
 
 function normalizeLang(lang) { return lang === "zh" || lang === "zh-Hans" ? "zh" : "en"; }
@@ -937,6 +1092,7 @@ function authFailure() {
   state.pollStopped = true;
   state.token = "";
   stopPolling();
+  clearWatcherPoll();
   state.generation++;
   if (state.thumbObserver) { state.thumbObserver.disconnect(); state.thumbObserver = null; }
   state.thumbHigh = [];
@@ -1447,6 +1603,19 @@ function updateDynamicI18n() {
   else renderLibraryStatus();
   if (state.historyLoaded) renderHistory();
   else renderStatus($("histStatus"), state.histStatus);
+  if (state.watcherCatalog) {
+    buildWatcherSiteTabs();
+    for (const input of document.querySelectorAll(".watcher-site-folder")) input.placeholder = t("watcherSiteFolderPlaceholder");
+    for (const input of document.querySelectorAll(".watcher-site-date")) {
+      const site = input.dataset.site || "";
+      input.setAttribute("aria-label", site + " " + t("watcherBaselineLabel"));
+    }
+    renderWatcherCategories();
+    if (state.watcherState) {
+      renderWatcherStatus();
+      renderWatcherProgress();
+    }
+  }
 }
 
 function applyI18n() {
@@ -1455,6 +1624,9 @@ function applyI18n() {
   for (const node of document.querySelectorAll("[data-i18n-placeholder]")) node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
   for (const node of document.querySelectorAll("[data-i18n-aria-label]")) node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
   updateDynamicI18n();
+  if (state.tab === "watcher" && state.watcherCatalog && state.watcherCatalogLang !== state.lang && state.token && !state.authStopped) {
+    loadWatcherCatalog();
+  }
 }
 
 function applyTheme() {
@@ -3015,6 +3187,7 @@ function setupDesktopBridge() {
   bind($("dlOpenDest"), "open_folder", openFolderAction);
   bind($("subtitleLocal"), "pick_video_files", handleSubtitleLocal);
   bind($("importUrls"), "pick_file", handleImportUrls);
+  bind($("watcherChooseFolder"), "choose_folder", chooseWatcherFolderAction);
   for (const ref of state.rows.values()) {
     if (ref.item) patchDownloadRow(ref, ref.item);
   }
@@ -3023,7 +3196,7 @@ function setupDesktopBridge() {
 }
 
 function showWatchView() {
-  for (const name of ["viewBrowse", "viewDownloads", "viewLibrary", "viewHistory", "viewSettings"]) {
+  for (const name of ["viewBrowse", "viewDownloads", "viewLibrary", "viewHistory", "viewWatcher", "viewSettings"]) {
     const view = $(name);
     if (view) view.hidden = true;
   }
@@ -3035,6 +3208,7 @@ function showWatchView() {
     btn.tabIndex = -1;
   }
   if (state.tab === "downloads") clearPollTimer();
+  if (state.tab === "watcher") clearWatcherPoll();
 }
 
 function stopWatchPlayback() {
@@ -3271,8 +3445,497 @@ async function openWatch(url, meta) {
   }
 }
 
+function clearWatcherPoll() {
+  if (state.watcherPollTimer !== null) {
+    clearTimeout(state.watcherPollTimer);
+    state.watcherPollTimer = null;
+  }
+}
+
+function scheduleWatcherPoll() {
+  if (state.watcherPollTimer !== null) return;
+  if (state.tab !== "watcher" || !state.token || state.authStopped) return;
+  state.watcherPollTimer = setTimeout(() => {
+    state.watcherPollTimer = null;
+    loadWatcherState(false, false);
+  }, 1000);
+}
+
+async function loadWatcherCatalog() {
+  if (state.watcherCatalog && state.watcherCatalogLang === state.lang) {
+    buildWatcherSiteTabs();
+    if (!state.watcherSiteOverridesBuilt) buildWatcherSiteOverrides();
+    renderWatcherCategories();
+    return;
+  }
+  if (!state.token || state.authStopped) return;
+  try {
+    const data = await api("/api/watcher/catalog", {});
+    state.watcherCatalog = Array.isArray(data.sites) ? data.sites : [];
+    state.watcherCatalogLang = state.lang;
+    const sites = state.watcherCatalog;
+    if (!state.watcherSite || !sites.some(site => site && site.name === state.watcherSite)) {
+      const first = sites.find(site => site && typeof site.name === "string" && site.name);
+      state.watcherSite = first ? first.name : "";
+    }
+    state.watcherSiteOverridesBuilt = false;
+    buildWatcherSiteTabs();
+    buildWatcherSiteOverrides();
+    renderWatcherCategories();
+    if (state.watcherState) fillWatcherConfig(state.watcherState.config || {});
+  } catch (error) {
+    if (!error.auth) renderStatus($("watcherStatus"), {raw: error.message});
+  }
+}
+
+function buildWatcherSiteTabs() {
+  const container = $("watcherSiteTabs");
+  if (!container) return;
+  const frag = document.createDocumentFragment();
+  const sites = Array.isArray(state.watcherCatalog) ? state.watcherCatalog : [];
+  for (const site of sites) {
+    if (!site || typeof site.name !== "string" || !site.name) continue;
+    const btn = el("button", "watcher-site-tab chip", site.name);
+    btn.type = "button";
+    btn.dataset.site = site.name;
+    const on = site.name === state.watcherSite;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.addEventListener("click", () => {
+      if (state.watcherSite === btn.dataset.site) return;
+      state.watcherSite = btn.dataset.site;
+      buildWatcherSiteTabs();
+      renderWatcherCategories();
+    });
+    frag.append(btn);
+  }
+  container.replaceChildren(frag);
+}
+
+function buildWatcherSiteOverrides() {
+  const container = $("watcherSiteOverrides");
+  if (!container) return;
+  const frag = document.createDocumentFragment();
+  const sites = Array.isArray(state.watcherCatalog) ? state.watcherCatalog : [];
+  const cfg = state.watcherState && state.watcherState.config && typeof state.watcherState.config === "object"
+    ? state.watcherState.config : {};
+  const settings = cfg.site_settings && typeof cfg.site_settings === "object" ? cfg.site_settings : {};
+  for (const site of sites) {
+    if (!site || typeof site.name !== "string" || !site.name) continue;
+    const row = el("div", "watcher-site-override");
+    const name = el("span", "watcher-site-name", site.name);
+    const folder = el("input", "watcher-site-folder");
+    folder.type = "text";
+    folder.spellcheck = false;
+    folder.dataset.site = site.name;
+    folder.placeholder = t("watcherSiteFolderPlaceholder");
+    folder.setAttribute("aria-label", site.name + " " + t("watcherOutputLabel"));
+    const date = el("input", "watcher-site-date");
+    date.type = "date";
+    date.dataset.site = site.name;
+    date.setAttribute("aria-label", site.name + " " + t("watcherBaselineLabel"));
+    const override = settings[site.name] && typeof settings[site.name] === "object" ? settings[site.name] : {};
+    folder.value = typeof override.output_folder === "string" ? override.output_folder : "";
+    date.value = typeof override.baseline_date === "string" ? override.baseline_date : "";
+    row.append(name, folder, date);
+    frag.append(row);
+  }
+  container.replaceChildren(frag);
+  state.watcherSiteOverridesBuilt = true;
+}
+
+function updateWatcherSelectedCount() {
+  const node = $("watcherSelectedCount");
+  if (node) node.textContent = t("selectedCount", {n: state.watcherSelected.size});
+}
+
+function renderWatcherCategories() {
+  const list = $("watcherCategoryList");
+  if (!list) return;
+  const sites = Array.isArray(state.watcherCatalog) ? state.watcherCatalog : [];
+  const site = sites.find(item => item && item.name === state.watcherSite) || sites[0] || null;
+  const query = String(state.watcherSearch || "").trim().toLowerCase();
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+  const groups = site && Array.isArray(site.groups) ? site.groups : [];
+  for (const group of groups) {
+    if (!group || typeof group !== "object") continue;
+    const targets = Array.isArray(group.targets) ? group.targets : [];
+    const matched = [];
+    for (const target of targets) {
+      if (!target || typeof target.key !== "string" || !target.key) continue;
+      const label = typeof target.label === "string" && target.label
+        ? target.label
+        : (typeof target.name === "string" && target.name ? target.name : target.key);
+      const name = typeof target.name === "string" ? target.name : "";
+      if (query && !label.toLowerCase().includes(query) && !name.toLowerCase().includes(query)) continue;
+      matched.push({target, label});
+    }
+    if (!matched.length) continue;
+    shown += matched.length;
+    const section = el("section", "watcher-group");
+    const head = el("div", "watcher-group-head");
+    const heading = el("h3", "", String(group.label || group.name || group.id || ""));
+    const selectBtn = el("button", "chip watcher-group-select", t("watcherSelectGroup"));
+    selectBtn.type = "button";
+    selectBtn.addEventListener("click", () => {
+      const allOn = matched.every(entry => state.watcherSelected.has(entry.target.key));
+      for (const entry of matched) {
+        if (allOn) state.watcherSelected.delete(entry.target.key);
+        else state.watcherSelected.add(entry.target.key);
+      }
+      renderWatcherCategories();
+      updateWatcherSelectedCount();
+    });
+    head.append(heading, selectBtn);
+    const grid = el("div", "watcher-targets");
+    for (const entry of matched) {
+      const labelNode = el("label", "check-line watcher-target");
+      const checkbox = el("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = state.watcherSelected.has(entry.target.key);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) state.watcherSelected.add(entry.target.key);
+        else state.watcherSelected.delete(entry.target.key);
+        updateWatcherSelectedCount();
+      });
+      labelNode.append(checkbox, el("span", "", entry.label));
+      grid.append(labelNode);
+    }
+    section.append(head, grid);
+    frag.append(section);
+  }
+  list.replaceChildren(frag);
+  const empty = $("watcherCategoryEmpty");
+  if (empty) empty.hidden = shown > 0;
+  updateWatcherSelectedCount();
+}
+
+function collectWatcherConfig(requireTargets) {
+  const baseline = $("watcherBaseline").value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(baseline)) {
+    renderStatus($("watcherStatus"), {key: "watcherInvalidDate"});
+    return null;
+  }
+  if (requireTargets && !state.watcherSelected.size) {
+    renderStatus($("watcherStatus"), {key: "watcherNoTargets"});
+    return null;
+  }
+  const mode = $("watcherScheduleMode").value === "daily" ? "daily" : "interval";
+  const rawHours = Number($("watcherScheduleHours").value);
+  const time = $("watcherScheduleTime").value.trim();
+  const previousSchedule = state.watcherState && state.watcherState.config && state.watcherState.config.scan_schedule &&
+    typeof state.watcherState.config.scan_schedule === "object" ? state.watcherState.config.scan_schedule : {};
+  let intervalHours = rawHours;
+  if (mode === "interval") {
+    if (!Number.isInteger(rawHours) || rawHours < 1 || rawHours > 168) {
+      renderStatus($("watcherStatus"), {key: "watcherInvalidHours"});
+      return null;
+    }
+  } else if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    renderStatus($("watcherStatus"), {key: "watcherInvalidTime"});
+    return null;
+  } else if (!Number.isInteger(rawHours) || rawHours < 1 || rawHours > 168) {
+    const prevHours = Number(previousSchedule.interval_hours);
+    intervalHours = Number.isInteger(prevHours) && prevHours >= 1 && prevHours <= 168 ? prevHours : 24;
+  }
+  let dailyTime = time;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyTime)) {
+    const prevTime = typeof previousSchedule.daily_time === "string" ? previousSchedule.daily_time : "";
+    dailyTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(prevTime) ? prevTime : "03:00";
+  }
+  const siteSettings = {};
+  for (const input of document.querySelectorAll(".watcher-site-folder")) {
+    const site = input.dataset.site || "";
+    const value = input.value.trim();
+    if (!site || !value) continue;
+    if (!siteSettings[site]) siteSettings[site] = {};
+    siteSettings[site].output_folder = value;
+  }
+  for (const input of document.querySelectorAll(".watcher-site-date")) {
+    const site = input.dataset.site || "";
+    const value = input.value.trim();
+    if (!site || !value) continue;
+    if (!siteSettings[site]) siteSettings[site] = {};
+    siteSettings[site].baseline_date = value;
+  }
+  const selectedTargets = [];
+  for (const key of state.watcherSelected) {
+    const idx = key.indexOf("|");
+    if (idx <= 0) continue;
+    selectedTargets.push({site: key.slice(0, idx), id: key.slice(idx + 1)});
+  }
+  return {
+    output_folder: $("watcherOutput").value.trim(),
+    baseline_date: baseline,
+    site_settings: siteSettings,
+    version_preference: $("watcherVersion").value,
+    subtitle_mode: $("watcherSubtitle").value,
+    huangguo_collection: $("watcherHuangguoCollection").checked,
+    scan_schedule: {mode, interval_hours: intervalHours, daily_time: dailyTime},
+    selected_targets: selectedTargets
+  };
+}
+
+function syncWatcherScheduleInputs() {
+  const daily = $("watcherScheduleMode").value === "daily";
+  if ($("watcherScheduleHours")) $("watcherScheduleHours").disabled = daily;
+  if ($("watcherScheduleTime")) $("watcherScheduleTime").disabled = !daily;
+}
+
+function fillWatcherConfig(cfg) {
+  const config = cfg && typeof cfg === "object" ? cfg : {};
+  if ($("watcherOutput")) $("watcherOutput").value = typeof config.output_folder === "string" ? config.output_folder : "";
+  if ($("watcherBaseline")) $("watcherBaseline").value = typeof config.baseline_date === "string" ? config.baseline_date : "";
+  if ($("watcherVersion")) {
+    const version = typeof config.version_preference === "string" ? config.version_preference : "chinese-subtitle";
+    if (Array.from($("watcherVersion").options).some(opt => opt.value === version)) $("watcherVersion").value = version;
+  }
+  if ($("watcherSubtitle")) {
+    const subtitle = typeof config.subtitle_mode === "string" ? config.subtitle_mode : "none";
+    if (Array.from($("watcherSubtitle").options).some(opt => opt.value === subtitle)) $("watcherSubtitle").value = subtitle;
+  }
+  if ($("watcherHuangguoCollection")) $("watcherHuangguoCollection").checked = Boolean(config.huangguo_collection);
+  const schedule = config.scan_schedule && typeof config.scan_schedule === "object" ? config.scan_schedule : {};
+  if ($("watcherScheduleMode")) $("watcherScheduleMode").value = schedule.mode === "daily" ? "daily" : "interval";
+  if ($("watcherScheduleHours")) {
+    const hours = Number(schedule.interval_hours);
+    $("watcherScheduleHours").value = String(Number.isInteger(hours) && hours >= 1 && hours <= 168 ? hours : 24);
+  }
+  if ($("watcherScheduleTime")) $("watcherScheduleTime").value = typeof schedule.daily_time === "string" ? schedule.daily_time : "03:00";
+  syncWatcherScheduleInputs();
+  const settings = config.site_settings && typeof config.site_settings === "object" ? config.site_settings : {};
+  for (const input of document.querySelectorAll(".watcher-site-folder")) {
+    const site = input.dataset.site || "";
+    const override = settings[site] && typeof settings[site] === "object" ? settings[site] : {};
+    input.value = typeof override.output_folder === "string" ? override.output_folder : "";
+  }
+  for (const input of document.querySelectorAll(".watcher-site-date")) {
+    const site = input.dataset.site || "";
+    const override = settings[site] && typeof settings[site] === "object" ? settings[site] : {};
+    input.value = typeof override.baseline_date === "string" ? override.baseline_date : "";
+  }
+  const selected = state.watcherState && Array.isArray(state.watcherState.selected_keys) ? state.watcherState.selected_keys : [];
+  state.watcherSelected = new Set(selected.filter(key => typeof key === "string" && key));
+  updateWatcherSelectedCount();
+  if (state.watcherCatalog) renderWatcherCategories();
+}
+
+function renderWatcherLog() {
+  const node = $("watcherLog");
+  if (!node) return;
+  const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+  node.textContent = state.watcherLogLines.join("\n");
+  if (nearBottom) node.scrollTop = node.scrollHeight;
+}
+
+async function loadWatcherState(resetLogs, refreshConfig) {
+  if (!state.token || state.authStopped) return;
+  const since = resetLogs ? 0 : (state.watcherLogSeq || 0);
+  try {
+    const data = await api("/api/watcher/state", {since});
+    const logs = Array.isArray(data.logs) ? data.logs.filter(line => typeof line === "string") : [];
+    state.watcherLogLines = resetLogs ? logs.slice() : state.watcherLogLines.concat(logs);
+    if (state.watcherLogLines.length > 600) state.watcherLogLines = state.watcherLogLines.slice(-600);
+    state.watcherLogSeq = Number(data.log_seq) || 0;
+    renderWatcherLog();
+    state.watcherState = data;
+    if (!state.watcherConfigLoaded || refreshConfig) {
+      fillWatcherConfig(data.config || {});
+      state.watcherConfigLoaded = true;
+    }
+    renderWatcherStatus();
+    renderWatcherProgress();
+  } catch (error) {
+    if (!error.auth) renderStatus($("watcherStatus"), {raw: error.message});
+  }
+  if (state.tab === "watcher" && state.token && !state.authStopped) scheduleWatcherPoll();
+}
+
+function renderWatcherStatus() {
+  const data = state.watcherState;
+  if (!data || typeof data !== "object") return;
+  const worker = data.worker && typeof data.worker === "object" ? data.worker : {};
+  const status = worker.status && typeof worker.status === "object" ? worker.status : {};
+  const text = status.text || status.key || "";
+  renderStatus($("watcherStatus"), text ? {raw: String(text)} : null);
+  const busy = Boolean(state.watcherBusy);
+  const running = Boolean(worker.running);
+  const monitoring = Boolean(worker.monitoring);
+  if ($("watcherStart")) $("watcherStart").disabled = busy || running;
+  if ($("watcherStop")) $("watcherStop").disabled = busy || !running;
+  if ($("watcherScanNow")) $("watcherScanNow").disabled = busy || (running && !monitoring);
+  if ($("watcherSave")) $("watcherSave").disabled = busy;
+  const schedule = data.schedule && typeof data.schedule === "object" ? data.schedule : {};
+  if ($("watcherScheduleSummary")) setText($("watcherScheduleSummary"), typeof schedule.summary === "string" ? schedule.summary : "");
+  const nextNode = $("watcherNextScan");
+  if (nextNode) {
+    let nextText = "";
+    if (schedule.due) nextText = t("watcherDueNow");
+    else if (typeof schedule.next_scan === "string" && schedule.next_scan) {
+      const when = new Date(schedule.next_scan);
+      if (!isNaN(when.getTime())) nextText = t("watcherNextScan", {when: when.toLocaleString()});
+    }
+    setText(nextNode, nextText);
+  }
+}
+
+function renderWatcherProgress() {
+  const panel = $("watcherProgressPanel");
+  if (!panel) return;
+  const data = state.watcherState;
+  const worker = data && data.worker && typeof data.worker === "object" ? data.worker : {};
+  const progress = worker.progress && typeof worker.progress === "object" ? worker.progress : null;
+  const scanState = worker.scan_state && typeof worker.scan_state === "object" ? worker.scan_state : null;
+  const titleNode = $("watcherProgressTitle");
+  const bar = $("watcherProgressBar");
+  const info = $("watcherProgressInfo");
+  if (progress) {
+    panel.hidden = false;
+    const rawTitle = typeof progress.title === "string" ? progress.title : "";
+    const shortTitle = rawTitle.length > 50 ? rawTitle.slice(0, 50) : rawTitle;
+    if (titleNode) setText(titleNode, shortTitle ? "↓ " + shortTitle : "");
+    const total = Number(progress.total);
+    const done = Number(progress.done) || 0;
+    const speed = Number(progress.speed);
+    if (total > 0) {
+      const pct = Math.max(0, Math.min(100, (done / total) * 100));
+      if (bar) bar.value = pct;
+      let infoText;
+      if (speed < 0) infoText = t("watcherSubtitleProcessing");
+      else {
+        const speedStr = speed < 1024 * 1024
+          ? (speed / 1024).toFixed(1) + " KB/s"
+          : (speed / (1024 * 1024)).toFixed(1) + " MB/s";
+        infoText = done + "/" + total + " | " + speedStr;
+      }
+      if (info) setText(info, infoText);
+    } else if (total < 0) {
+      if (bar) bar.value = 0;
+      if (info) setText(info, t("watcherSubtitleProcessing"));
+    } else {
+      if (bar) bar.value = 0;
+      if (info) setText(info, t("watcherPreparing"));
+    }
+  } else if (scanState) {
+    panel.hidden = false;
+    if (bar) bar.value = 0;
+    const site = typeof scanState.site === "string" ? scanState.site : "";
+    const category = typeof scanState.category === "string" ? scanState.category : "";
+    const page = Number(scanState.page) || 0;
+    const count = Number(scanState.eligible_count) || 0;
+    if (titleNode) setText(titleNode, t("watcherScanProgress", {site, category, page, count}));
+    if (info) setText(info, t("watcherCandidates", {n: count}));
+  } else {
+    panel.hidden = true;
+    if (titleNode) setText(titleNode, "");
+    if (info) setText(info, "");
+    if (bar) bar.value = 0;
+  }
+}
+
+async function openWatcherTab() {
+  if (!state.token || state.authStopped) return;
+  if (!state.watcherState) state.watcherConfigLoaded = false;
+  await loadWatcherCatalog();
+  if (!state.token || state.authStopped) return;
+  await loadWatcherState(false, !state.watcherConfigLoaded);
+  if (state.tab === "watcher" && state.token && !state.authStopped) scheduleWatcherPoll();
+}
+
+async function handleWatcherSave() {
+  if (state.watcherBusy) return;
+  const cfg = collectWatcherConfig(false);
+  if (!cfg) return;
+  state.watcherBusy = true;
+  renderWatcherStatus();
+  let failure = "";
+  let saved = false;
+  try {
+    await api("/api/watcher/config", cfg);
+    state.watcherConfigLoaded = false;
+    saved = true;
+    await loadWatcherState(false, true);
+  } catch (error) {
+    if (!error.auth) failure = error.message;
+  } finally {
+    state.watcherBusy = false;
+    renderWatcherStatus();
+    if (failure) renderStatus($("watcherStatus"), {raw: failure});
+    else if (saved) renderStatus($("watcherStatus"), {key: "saved"});
+  }
+}
+
+async function handleWatcherStart() {
+  if (state.watcherBusy) return;
+  const cfg = collectWatcherConfig(true);
+  if (!cfg) return;
+  state.watcherBusy = true;
+  renderWatcherStatus();
+  let failure = "";
+  try {
+    await api("/api/watcher/config", cfg);
+    const result = await api("/api/watcher/start", {});
+    if (result && result.ok === false) failure = result.error || t("requestFailed");
+    await loadWatcherState(false, false);
+  } catch (error) {
+    if (!error.auth) failure = error.message;
+  } finally {
+    state.watcherBusy = false;
+    renderWatcherStatus();
+    if (failure) renderStatus($("watcherStatus"), {raw: failure});
+  }
+}
+
+async function handleWatcherStop() {
+  if (state.watcherBusy) return;
+  state.watcherBusy = true;
+  renderWatcherStatus();
+  let failure = "";
+  try {
+    await api("/api/watcher/stop", {});
+    await loadWatcherState(false, false);
+  } catch (error) {
+    if (!error.auth) failure = error.message;
+  } finally {
+    state.watcherBusy = false;
+    renderWatcherStatus();
+    if (failure) renderStatus($("watcherStatus"), {raw: failure});
+  }
+}
+
+async function handleWatcherScanNow() {
+  if (state.watcherBusy) return;
+  const cfg = collectWatcherConfig(true);
+  if (!cfg) return;
+  state.watcherBusy = true;
+  renderWatcherStatus();
+  let failure = "";
+  try {
+    await api("/api/watcher/config", cfg);
+    const result = await api("/api/watcher/scan_now", {});
+    if (result && result.ok === false) failure = result.error || t("requestFailed");
+    await loadWatcherState(false, false);
+  } catch (error) {
+    if (!error.auth) failure = error.message;
+  } finally {
+    state.watcherBusy = false;
+    renderWatcherStatus();
+    if (failure) renderStatus($("watcherStatus"), {raw: failure});
+  }
+}
+
+async function chooseWatcherFolderAction() {
+  try {
+    const picked = await window.pywebview.api.choose_folder();
+    if (typeof picked === "string" && picked.trim()) $("watcherOutput").value = picked;
+  } catch (error) {
+    renderStatus($("watcherStatus"), {raw: error && error.message ? error.message : t("chooseFolderFailed")});
+  }
+}
+
 function switchTab(name) {
-  if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "history" && name !== "settings") name = "browse";
+  if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "history" && name !== "watcher" && name !== "settings") name = "browse";
   state.tab = name;
   if (!$("viewWatch").hidden) {
     state.watchSeq++;
@@ -3281,6 +3944,7 @@ function switchTab(name) {
     state.watch = null;
   }
   if (name !== "downloads") clearPollTimer();
+  if (name !== "watcher") clearWatcherPoll();
   for (const btn of document.querySelectorAll(".tab-btn")) {
     const on = btn.dataset.tab === name;
     btn.classList.toggle("active", on);
@@ -3291,10 +3955,12 @@ function switchTab(name) {
   $("viewDownloads").hidden = name !== "downloads";
   $("viewLibrary").hidden = name !== "library";
   $("viewHistory").hidden = name !== "history";
+  $("viewWatcher").hidden = name !== "watcher";
   $("viewSettings").hidden = name !== "settings";
   if (name === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
   if (name === "library" && state.token && !state.authStopped && !state.libraryBusy) loadLibrary();
   if (name === "history" && state.token && !state.authStopped) loadHistory();
+  if (name === "watcher" && state.token && !state.authStopped) openWatcherTab();
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
   if (name === "settings" && state.token && !state.authStopped) loadClashStatus();
 }
@@ -3412,6 +4078,27 @@ function bindEvents() {
   $("cfLoad").addEventListener("click", cfLoadAction);
   $("cfSave").addEventListener("click", cfSaveAction);
   $("cfClear").addEventListener("click", cfClearAction);
+  $("watcherSave").addEventListener("click", handleWatcherSave);
+  $("watcherStart").addEventListener("click", handleWatcherStart);
+  $("watcherStop").addEventListener("click", handleWatcherStop);
+  $("watcherScanNow").addEventListener("click", handleWatcherScanNow);
+  $("watcherOpenSettings").addEventListener("click", () => switchTab("settings"));
+  $("watcherCategorySearch").addEventListener("input", () => {
+    if (state.watcherSearchTimer !== null) clearTimeout(state.watcherSearchTimer);
+    state.watcherSearchTimer = setTimeout(() => {
+      state.watcherSearchTimer = null;
+      state.watcherSearch = $("watcherCategorySearch").value;
+      renderWatcherCategories();
+    }, 120);
+  });
+  const watcherInputChanged = () => renderStatus($("watcherStatus"), null);
+  for (const id of ["watcherOutput", "watcherBaseline", "watcherVersion", "watcherSubtitle", "watcherHuangguoCollection"]) {
+    const node = $(id);
+    if (node) node.addEventListener("change", watcherInputChanged);
+  }
+  $("watcherScheduleMode").addEventListener("change", syncWatcherScheduleInputs);
+  $("watcherScheduleHours").addEventListener("change", watcherInputChanged);
+  $("watcherScheduleTime").addEventListener("change", watcherInputChanged);
   window.addEventListener("pywebviewready", setupDesktopBridge);
 }
 

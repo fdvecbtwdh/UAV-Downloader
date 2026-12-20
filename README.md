@@ -13,18 +13,14 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">下载 UAV Browser</a></strong>
-  ·
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher.exe">下载 UAV Watcher</a></strong>
-  ·
-  <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher_portable.zip">UAV Watcher portable ZIP</a>
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">下载 UAV Downloader（含 Watcher）</a></strong>
   ·
   <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest">查看最新版本</a>
 </p>
 
 ## 简介
 
-本仓库是 [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader) 的个人分支，只改桌面界面和下载传输层；站点抓取、字幕、Watcher、CLI、Docker 等沿用上游。
+本仓库是 [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader) 的个人分支，只改桌面界面和下载传输层；站点抓取、字幕、CLI、Docker 等沿用上游，并把上游 Watcher 的定时追踪调度合并进同一个 HTML 桌面程序。
 
 上游的主要功能：
 
@@ -40,6 +36,7 @@
 - **新的桌面界面（默认启用）**：用内嵌 HTML/CSS/JS 的 pywebview 单页替换原来的 CustomTkinter 界面，分浏览、下载、库存、历史、设置五个标签页；旧 Tk 界面仍可用（`uav-browser --ui tk`）。
 - **视频模式 / 低流量模式**：浏览页默认大封面卡片，点封面或标题在应用内打开看片页（见下），勾选后底部浮出批量操作条；顶栏「低流量模式」可切回原来的紧凑界面（偏好 `ui_mode`，持久化保存）。
 - **站内看片页**：点浏览卡片或历史记录的「观看」不再跳转系统浏览器，而是在应用内打开仿 hanime1.me 风格的详情页：内嵌播放器（Hanime1 多清晰度 MP4 可拖动、切换清晰度；JableTV、MissAV、SupJav、Huangguo 的 HLS 经同源媒体中转由内置 hls.js 播放，支持拖动进度）、标题、播放量/点赞/上传者/日期/时长、分类与标签、简介以及可点击的相关推荐；提供「返回」「预览 ↗」（在源站打开）和「下载」。媒体中转只代理本次解析出的播放与分片地址（带上站点所需的 Referer/Origin/CDN 鉴权头），HLS 播放列表会改写成同源随机令牌路径；配套后端为 `src/uav_downloader/web/watch.py`，内置 hls.js 1.7.4（Apache-2.0，见 `THIRD_PARTY_NOTICES.md`）。
+- **Watcher 合并进桌面程序**：原来单独的 `UAV_Watcher.exe` 不再作为独立软件发布，定时追踪功能迁入浏览器界面的「追踪」标签页：选择五个站点/分类、默认与站点单独的保存目录/基准日期、MissAV 版本偏好、自动字幕、黄果合集、扫描计划（间隔小时或每日定时）、开始/停止监控、立即检查、实时状态/进度与日志；继续使用原来的 Watcher 状态目录（可写的 `.uav-watcher` 或 `%APPDATA%\UAV Downloader\watch` 中的 `config.json` / `seen.json`），已配置的分类和记录会自动继承；清晰度/文件名/线程/限速/识别质量/代理/主题/语言与浏览页共用设置页；程序退出时会安全停止监控线程。旧 Tk 版 `uav-watcher` 命令保留供源码/兼容使用，但发布包只提供单个 `UAV_Browser.exe`。
 - **库存**：扫描下载目录里的视频，用队列与本地索引补全标题、站点、分辨率，自动补齐缺失封面，可「播放」或「打开文件夹」。
 - **历史**：记录你在浏览页打开过的视频（标题、站点、封面、观看时间），按最近观看排序，可搜索、重新观看、直接下载或清空；保存在 `%APPDATA%\UAV Downloader\watch_history.json`（最多 300 条，按网址去重）。
 - **全部重试**：一键重排未完成、失败、暂停、取消，以及「已下载但带字幕失败」的条目。
@@ -72,7 +69,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）。
+- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_web_watcher.py`（HTML Watcher 后端）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）。
 - `tests/` 下其余文件为上游原有测试。
 
 ## Stars 与项目活动

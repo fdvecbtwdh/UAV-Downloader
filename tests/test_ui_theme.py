@@ -125,13 +125,13 @@ def test_windows_distribution_is_hardened_and_verifiable():
     assert "'uav_downloader.core.updater'" in browse_spec
     assert "'uav_downloader.core.updater'" not in watch_spec
 
-    # Keep the convenient one-file build, but also ship a SmallTool onedir
-    # fallback that does not self-extract through a _MEI directory.
-    assert 'exclude_binaries=True' in watch_spec
-    assert 'COLLECT(' in watch_spec
-    assert "name='UAV_Watcher_portable'" in watch_spec
-    assert "portable = '--portable' in sys.argv" in watch_spec
-    assert 'UAV_Watcher.spec -- --portable' in workflow
+    # The Watcher UI now ships inside the single HTML desktop app; the legacy
+    # Tk spec stays in the tree for source checkouts, but the release workflow
+    # builds and publishes only UAV_Browser.exe.
+    assert 'UAV_Browser.spec' in workflow
+    assert 'UAV_Watcher.spec' not in workflow
+    assert 'UAV_Watcher.exe' not in workflow
+    assert 'UAV_Watcher_portable.zip' not in workflow
 
     # The official PyInstaller guidance recommends rebuilding its bootloader
     # from source to reduce false positives tied to widely shared bootloaders.
@@ -145,10 +145,7 @@ def test_windows_distribution_is_hardened_and_verifiable():
 
     # Checksums and provenance help users verify origin.  They do not replace
     # Authenticode and must remain separate from malware-detection claims.
-    assert 'UAV_Watcher_portable.zip' in workflow
     assert 'UAV_SHA256SUMS.txt' in workflow
-    assert '-Path "dist\\UAV_Watcher_portable"' in workflow
-    assert '-Path "dist\\UAV_Watcher_portable\\*"' not in workflow
     assert 'actions/attest@v4' in workflow
     assert 'attestations: write' in workflow
     assert 'Compatibility alias is not byte-identical' not in workflow
@@ -184,8 +181,8 @@ def test_all_readme_languages_are_complete_and_cross_linked():
         for target in cross_links[language]:
             assert target in text, (language, target)
         assert all(token in text for token in (
-            'UAV Downloader', 'UAV_Browser.exe', 'UAV_Watcher.exe',
-            'UAV_Watcher_portable.zip', 'pywebview', 'uav-browser',
+            'UAV Downloader', 'UAV_Browser.exe', 'Watcher',
+            'pywebview', 'uav-browser',
             '--ui tk', 'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
             '.ja.srt', '.en.srt', '.zh-TW.srt', 'Apache-2.0',
             'Alos21750/UAV-Downloader', 'fdvecbtwdh/UAV-Downloader',
@@ -226,13 +223,11 @@ def test_windows_security_guidance_does_not_ask_for_defender_bypass():
     security = security_path.read_text(encoding='utf-8')
     combined = '\n'.join((chinese, security))
 
-    assert 'UAV_Watcher_portable.zip' in combined
+    assert 'UAV_Browser.exe' in combined
     assert 'UAV_SHA256SUMS.txt' in security
     assert 'Get-FileHash' in security
     assert 'gh attestation verify' in security
-    assert (
-        'gh attestation verify .\\UAV_Watcher_portable.zip'
-        in security)
+    assert 'gh attestation verify .\\UAV_Browser.exe' in security
     assert 'https://www.microsoft.com/wdsi/filesubmission' in security
     assert 'SmartScreen' in security
     assert 'Defender Antivirus' in security

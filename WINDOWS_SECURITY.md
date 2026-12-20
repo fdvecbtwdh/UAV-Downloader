@@ -6,9 +6,7 @@
 
 只從本專案的 [GitHub Releases](https://github.com/Alos21750/UAV-Downloader/releases) 下載。每個目前版本只提供以下 canonical、可驗證資產：
 
-- `UAV_Browser.exe`
-- `UAV_Watcher.exe`
-- `UAV_Watcher_portable.zip`：不使用 one-file 臨時自解壓流程的 UAV Watcher 備用版本
+- `UAV_Browser.exe`（包含浏览、看片页与 Watcher 定时追踪的单一桌面程序）
 - `UAV_SHA256SUMS.txt`
 
 AI 元件不會在每個版本重複發布。App 會在第一次實際使用對應功能時，自動從固定且已驗證的 v3.1.0 元件版本取得；正常使用者不必手動下載或解壓模型包。Release 也不再附帶 ALOS／Jable 舊檔名別名。
@@ -16,16 +14,13 @@ AI 元件不會在每個版本重複發布。App 會在第一次實際使用對�
 先用 `UAV_SHA256SUMS.txt` 核對檔案雜湊：
 
 ```powershell
-Get-FileHash .\UAV_Watcher.exe -Algorithm SHA256
+Get-FileHash .\UAV_Browser.exe -Algorithm SHA256
 ```
 
 若已安裝 GitHub CLI，也可驗證該 Release 資產是否由本專案的 GitHub Actions 產生：
 
 ```powershell
-gh attestation verify .\UAV_Watcher.exe `
-  -R Alos21750/UAV-Downloader
-
-gh attestation verify .\UAV_Watcher_portable.zip `
+gh attestation verify .\UAV_Browser.exe `
   -R Alos21750/UAV-Downloader
 ```
 
@@ -52,7 +47,7 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 - SmartScreen 的「Windows 已保護您的電腦」通常是下載信譽或發行者信譽提醒。
 - Defender Antivirus 若顯示威脅名稱並隔離或刪除檔案，則是防毒內容／行為偵測。
 
-目前公開 EXE 尚未簽章。建置流程已改為自行編譯 PyInstaller bootloader、明確停用 UPX，並提供 portable ZIP，以降低常見 heuristic 誤判面；這些措施不能保證任何防毒產品永不誤判。
+目前公開 EXE 尚未簽章。建置流程已改為自行編譯 PyInstaller bootloader 並明確停用 UPX，以降低常見 heuristic 誤判面；這些措施不能保證任何防毒產品永不誤判。
 
 ### Defender 隔離檔案時
 
@@ -79,9 +74,7 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 
 Download only from this project's [GitHub Releases](https://github.com/Alos21750/UAV-Downloader/releases). Each current release provides only these canonical, verifiable assets:
 
-- `UAV_Browser.exe`
-- `UAV_Watcher.exe`
-- `UAV_Watcher_portable.zip`, an onedir fallback without one-file temporary extraction
+- `UAV_Browser.exe` (the single desktop app with Browse, Watch and scheduled Watcher)
 - `UAV_SHA256SUMS.txt`
 
 AI components are not duplicated in each release. The app automatically fetches them from the fixed, verified v3.1.0 component release when the corresponding feature is first used; normal users do not manually download or extract a model pack. Legacy ALOS and Jable filename aliases are no longer included.
@@ -89,16 +82,13 @@ AI components are not duplicated in each release. The app automatically fetches 
 Compare the downloaded file with `UAV_SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\UAV_Watcher.exe -Algorithm SHA256
+Get-FileHash .\UAV_Browser.exe -Algorithm SHA256
 ```
 
 If GitHub CLI is installed, verify that the release asset was produced by this repository's GitHub Actions workflow:
 
 ```powershell
-gh attestation verify .\UAV_Watcher.exe `
-  -R Alos21750/UAV-Downloader
-
-gh attestation verify .\UAV_Watcher_portable.zip `
+gh attestation verify .\UAV_Browser.exe `
   -R Alos21750/UAV-Downloader
 ```
 
@@ -125,7 +115,7 @@ A checksum proves byte identity. A GitHub attestation proves build provenance. N
 - SmartScreen's “Windows protected your PC” message is generally a download or publisher reputation warning.
 - Defender Antivirus quarantine or deletion with a threat name is a content or behavior detection.
 
-The public executables are currently unsigned. The build now uses a source-compiled PyInstaller bootloader, explicitly avoids UPX, and offers an onedir ZIP to reduce common heuristic surfaces. These mitigations cannot guarantee that every antivirus engine will always agree.
+The public executable is currently unsigned. The build now uses a source-compiled PyInstaller bootloader and explicitly avoids UPX to reduce common heuristic surfaces. These mitigations cannot guarantee that every antivirus engine will always agree.
 
 ### If Defender quarantines the file
 

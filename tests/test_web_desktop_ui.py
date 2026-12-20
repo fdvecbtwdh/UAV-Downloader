@@ -48,6 +48,17 @@ def test_html_shell_and_asset_links():
         'id="watchTags"', 'id="watchDesc"', 'id="watchRelatedSection"',
         'id="watchRelated"',
         'id="uiModeToggle"', 'id="selectionBar"',
+        'id="tabWatcher"', 'id="viewWatcher"',
+        'id="watcherStart"', 'id="watcherStop"', 'id="watcherScanNow"', 'id="watcherSave"',
+        'id="watcherStatus"', 'id="watcherScheduleSummary"', 'id="watcherProgressPanel"',
+        'id="watcherProgressTitle"', 'id="watcherProgressBar"', 'id="watcherProgressInfo"',
+        'id="watcherOutput"', 'id="watcherChooseFolder"', 'id="watcherBaseline"',
+        'id="watcherVersion"', 'id="watcherSubtitle"', 'id="watcherHuangguoCollection"',
+        'id="watcherSiteOverrides"', 'id="watcherScheduleMode"', 'id="watcherScheduleHours"',
+        'id="watcherScheduleTime"', 'id="watcherNextScan"', 'id="watcherSharedHint"',
+        'id="watcherOpenSettings"', 'id="watcherCategorySearch"', 'id="watcherSelectedCount"',
+        'id="watcherSiteTabs"', 'id="watcherCategoryList"', 'id="watcherCategoryEmpty"',
+        'id="watcherLog"',
         'id="clashMode"', 'id="clashController"', 'id="clashSecret"',
         'id="clashPipe"', 'id="clashGroup"', 'id="clashTimeout"',
         'id="clashConcurrency"', 'id="clashAuto"', 'id="clashSave"',
@@ -133,6 +144,8 @@ def test_js_uses_contract_endpoints():
         '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
         '/api/history', '/api/history/add', '/api/history/clear',
         '/api/watch/info',
+        '/api/watcher/catalog', '/api/watcher/state', '/api/watcher/config',
+        '/api/watcher/start', '/api/watcher/stop', '/api/watcher/scan_now',
     ):
         assert f'"{path}"' in JS, path
 
@@ -193,7 +206,7 @@ def test_library_tab_wiring():
     tag = tab_btn.group(0)
     assert 'class="tab-btn"' in tag and 'role="tab"' in tag and 'data-tab="library"' in tag
     assert 'aria-controls="viewLibrary"' in tag and 'data-i18n="tabLibrary"' in tag
-    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 5
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 6
     assert HTML.index('id="tabDownloads"') < HTML.index('id="tabLibrary"') < HTML.index('id="tabSettings"')
     assert HTML.index('id="viewDownloads"') < HTML.index('id="viewLibrary"') < HTML.index('id="viewSettings"')
     assert 'name !== "library"' in JS
@@ -583,7 +596,7 @@ def test_watch_view_wired():
     assert 'for="watchSource" data-i18n="watchSourceLabel"' in HTML
     assert '<section class="watch-related" id="watchRelatedSection">' in HTML
     assert 'id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"' in HTML
-    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 5
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 6
     assert HTML.count('class="tab-btn active"') == 1
 
     for needle in (
@@ -659,3 +672,114 @@ def test_watch_view_wired():
         '.watch-related-card .video-title{min-height:auto;cursor:pointer}',
     ):
         assert needle in CSS, needle
+
+
+def test_watcher_tab_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('tabWatcher', 'Watcher', '追踪'),
+        ('watcherStart', 'Start monitoring', '开始监控'),
+        ('watcherStop', 'Stop', '停止'),
+        ('watcherScanNow', 'Check now', '立即检查'),
+        ('watcherSettingsHeading', 'Watcher settings', '追踪设置'),
+        ('watcherOutputLabel', 'Save videos to', '保存目录'),
+        ('watcherBaselineLabel', 'Baseline date', '基准日期'),
+        ('watcherBaselineHint', 'Only videos on or after this date are downloaded.', '只下载该日期及之后的影片。'),
+        ('watcherVersionLabel', 'MissAV version preference', 'MissAV 版本偏好'),
+        ('watcherVersionChinese', 'Chinese subtitle', '中文字幕'),
+        ('watcherVersionUncensored', 'Uncensored', '无码流出'),
+        ('watcherVersionStandard', 'Standard', '标准版'),
+        ('watcherVersionEnglish', 'English subtitle', '英文字幕'),
+        ('watcherVersionReducingMosaic', 'Reducing mosaic', '破坏版'),
+        ('watcherVersionAll', 'All versions', '全部版本'),
+        ('watcherHuangguoCollection', 'Download Huangguo series as a collection', '黄果按合集下载'),
+        ('watcherScheduleHeading', 'Scan schedule', '扫描计划'),
+        ('watcherScheduleModeLabel', 'Schedule mode', '计划模式'),
+        ('watcherScheduleInterval', 'Every N hours', '每隔（小时）'),
+        ('watcherScheduleDaily', 'Daily at', '每天定时'),
+        ('watcherScheduleHoursLabel', 'Interval (hours, 1–168)', '间隔（小时，1–168）'),
+        ('watcherScheduleTimeLabel', 'Local time (HH:MM)', '本地时间（HH:MM）'),
+        ('watcherNextScan', 'Next scan: {when}', '下次扫描：{when}'),
+        ('watcherDueNow', 'Due now', '即将扫描'),
+        ('watcherSharedHint', 'Resolution, filename mode, workers, speed limit, recognition quality, proxy, theme and language are shared with the browser and configured in Settings.', '清晰度、命名方式、线程、限速、识别质量、代理、主题与语言与浏览页共用，请在设置页配置。'),
+        ('watcherOpenSettings', 'Open Settings', '打开设置'),
+        ('watcherCategoriesHeading', 'Categories to watch', '追踪分类'),
+        ('watcherCategorySearchPlaceholder', 'Filter categories…', '筛选分类…'),
+        ('watcherSelectGroup', 'Select all', '全选'),
+        ('watcherCategoryEmpty', 'No matching categories.', '没有符合条件的分类。'),
+        ('watcherActivityHeading', 'Activity', '活动日志'),
+        ('watcherProgressIdle', 'Idle', '空闲'),
+        ('watcherPreparing', 'Preparing…', '准备中…'),
+        ('watcherSubtitleProcessing', 'Processing subtitles…', '正在处理字幕…'),
+        ('watcherScanProgress', 'Scanning {site} · {category} (page {page}) · {count} candidates', '正在扫描 {site} · {category}（第 {page} 页）· 候选 {count} 个'),
+        ('watcherCandidates', '{n} candidate(s)', '候选 {n} 个'),
+        ('watcherNoTargets', 'Select at least one category.', '请至少选择一个分类。'),
+        ('watcherInvalidDate', 'Baseline date must be YYYY-MM-DD.', '基准日期格式应为 YYYY-MM-DD。'),
+        ('watcherInvalidHours', 'Interval must be 1–168 hours.', '间隔需为 1–168 小时。'),
+        ('watcherInvalidTime', 'Time must be HH:MM.', '时间格式应为 HH:MM。'),
+        ('watcherSiteOverrides', 'Per-site folder/date overrides', '站点单独目录/日期'),
+        ('watcherSiteFolderPlaceholder', 'Use default folder', '使用默认目录'),
+        ('watcherSiteDatePlaceholder', 'Use default date', '使用默认日期'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+
+    assert HTML.index('id="viewHistory"') < HTML.index('id="viewWatch"') < HTML.index('id="viewWatcher"') < HTML.index('id="viewSettings"')
+    assert HTML.index('id="tabHistory"') < HTML.index('id="tabWatcher"') < HTML.index('id="tabSettings"')
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 6
+    assert '<section id="viewWatcher" class="view watcher-view" hidden>' in HTML
+    assert '<button type="button" class="tab-btn" role="tab" id="tabWatcher" data-tab="watcher" aria-controls="viewWatcher" aria-selected="false" data-i18n="tabWatcher">Watcher</button>' in HTML
+
+    for path in (
+        '/api/watcher/catalog', '/api/watcher/state', '/api/watcher/config',
+        '/api/watcher/start', '/api/watcher/stop', '/api/watcher/scan_now',
+    ):
+        assert f'"{path}"' in JS, path
+
+    for needle in (
+        'async function loadWatcherCatalog()',
+        'async function loadWatcherState(',
+        'function renderWatcherCategories()',
+        'function renderWatcherProgress()',
+        'function renderWatcherStatus()',
+        'function renderWatcherLog()',
+        'function collectWatcherConfig(',
+        'function fillWatcherConfig(',
+        'function openWatcherTab(',
+        'function scheduleWatcherPoll(',
+        'function clearWatcherPoll(',
+        'api("/api/watcher/state", {since',
+        'api("/api/watcher/catalog", {})',
+        't("watcherSelectGroup")',
+        't("watcherScanProgress", {',
+        'state.watcherSelected',
+        'state.watcherLogSeq',
+        'bind($("watcherChooseFolder"), "choose_folder"',
+        '$("watcherSave").addEventListener("click"',
+        '$("watcherStart").addEventListener("click"',
+        '$("watcherStop").addEventListener("click"',
+        '$("watcherScanNow").addEventListener("click"',
+        '$("watcherCategorySearch").addEventListener("input"',
+        '$("viewWatcher").hidden = name !== "watcher";',
+    ):
+        assert needle in JS, needle
+
+    switch_src = JS.split('function switchTab(name) {', 1)[1].split('\n}', 1)[0]
+    assert '"watcher"' in switch_src
+    assert 'openWatcherTab();' in switch_src
+    assert 'clearWatcherPoll();' in switch_src
+
+    for needle in (
+        '.watcher-targets{',
+        '.watcher-log{',
+        '.watcher-group{',
+        '.watcher-site-tab.active',
+        '.watcher-actions{',
+        '.watcher-progress-panel{',
+    ):
+        assert needle in CSS, needle
+
+    progress_src = JS.split('function renderWatcherProgress()', 1)[1].split('\n}', 1)[0]
+    status_src = JS.split('function renderWatcherStatus()', 1)[1].split('\n}', 1)[0]
+    assert 'innerHTML' not in progress_src
+    assert 'innerHTML' not in status_src

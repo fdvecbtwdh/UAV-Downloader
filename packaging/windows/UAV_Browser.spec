@@ -21,6 +21,11 @@ hiddenimports = [
     # HTML desktop frontend (default GUI) and its pywebview/WebView2 host.
     'uav_downloader.web.desktop', 'uav_downloader.web.desktop_server',
     'uav_downloader.web.desktop_service', 'uav_downloader.web.desktop_ui',
+    'uav_downloader.web.watcher', 'uav_downloader.apps.watch',
+    'uav_downloader.apps.watch_categories',
+    'uav_downloader.apps.huangguo_collection',
+    'uav_downloader.apps.missav_roles',
+    'uav_downloader.ui.translation_settings',
     'webview', 'webview.platforms.winforms',
     'webview.platforms.edgechromium', 'webview.platforms.win32',
     'clr', 'clr_loader', 'pythonnet', 'bottle', 'proxy_tools',

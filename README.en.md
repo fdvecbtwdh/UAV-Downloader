@@ -13,18 +13,14 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">Download UAV Browser</a></strong>
-  ·
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher.exe">Download UAV Watcher</a></strong>
-  ·
-  <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher_portable.zip">UAV Watcher portable ZIP</a>
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">Download UAV Downloader (with Watcher)</a></strong>
   ·
   <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest">Latest release</a>
 </p>
 
 ## About
 
-This repository is a personal fork of [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader). It only changes the desktop UI and the download transport; site scraping, subtitles, Watcher, CLI and Docker stay as upstream.
+This repository is a personal fork of [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader). It only changes the desktop UI and the download transport; site scraping, subtitles, CLI and Docker stay as upstream, while upstream Watcher's scheduled tracking is merged into the same HTML desktop application.
 
 Main upstream features:
 
@@ -40,6 +36,7 @@ This page only describes the fork's changes; `docs/` and `MANUAL.th.md` keep the
 - **New desktop UI (default)**: replaces the CustomTkinter GUI with an embedded HTML/CSS/JS single page hosted in pywebview, with five tabs: Browse, Downloads, Library, History and Settings. The old Tk UI is still available with `uav-browser --ui tk`.
 - **Video mode / low-traffic mode**: Browse defaults to large cover cards; clicking a cover or title opens the in-app watch page (see below), and selecting items reveals a floating batch bar. The "Low-traffic mode" toggle in the header switches back to the compact layout (`ui_mode` pref, persisted).
 - **In-app watch page**: the Watch button on Browse cards and History entries no longer sends you to the system browser; it opens a hanime1.me-style detail page inside the app: embedded player (Hanime1 multi-quality MP4 with quality selection and seeking; JableTV, MissAV, SupJav and Huangguo HLS played through a same-origin media relay using bundled hls.js, with seeking), title, views/likes/uploader/date/duration, genres and tags, description and clickable related videos, plus Back, Preview ↗ (open on the source site) and Download actions. The media relay only proxies the playback and segment URLs resolved for the current page (with the site's Referer/Origin/CDN auth headers) and rewrites HLS playlists to same-origin random-token paths; backend in `src/uav_downloader/web/watch.py`, bundled hls.js 1.7.4 (Apache-2.0, see `THIRD_PARTY_NOTICES.md`).
+- **Watcher merged into the desktop app**: the formerly separate `UAV_Watcher.exe` is no longer released as its own program; scheduled tracking now lives in the HTML UI's "Watcher" tab with site/category selection, default and per-site folders/baseline dates, MissAV version preference, automatic subtitles, Huangguo collections, scan schedule (interval hours or daily time), Start/Stop monitoring, Check now, live status/progress and logs. It keeps using the existing Watcher state directory (writable `.uav-watcher` beside the app or `%APPDATA%\UAV Downloader\watch`, with its `config.json` / `seen.json`), so existing selections and history carry over. Resolution, filename mode, workers, speed limit, recognition quality, proxy, theme and language are shared with the browser and configured in Settings. The monitoring thread is stopped safely on exit. The legacy Tk `uav-watcher` command remains for source/compatibility use, but releases ship only the single `UAV_Browser.exe`.
 - **Library**: scans videos in the download folder, fills title/site/resolution from the queue and a local index, fetches missing covers, and lets you play a video or open its folder.
 - **History**: records the videos you open from Browse (title, site, cover, watch time), newest first; search, re-open, download directly, or clear it. Stored in `%APPDATA%\UAV Downloader\watch_history.json` (up to 300 entries, de-duplicated by URL).
 - **Retry all**: requeues unfinished, failed, paused and cancelled rows plus finished rows that carry a subtitle error.
@@ -72,7 +69,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_watch.py` (watch page and media relay), `tests/test_library.py` (library), `tests/test_history.py` (watch history), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
+- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_watch.py` (watch page and media relay), `tests/test_web_watcher.py` (HTML Watcher backend), `tests/test_library.py` (library), `tests/test_history.py` (watch history), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
 - The rest of `tests/` are upstream's existing tests.
 
 ## Stars and activity

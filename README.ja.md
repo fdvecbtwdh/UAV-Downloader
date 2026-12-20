@@ -13,18 +13,14 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">UAV Browser をダウンロード</a></strong>
-  ·
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher.exe">UAV Watcher をダウンロード</a></strong>
-  ·
-  <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Watcher_portable.zip">UAV Watcher portable ZIP</a>
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">UAV Downloader（Watcher 同梱）をダウンロード</a></strong>
   ·
   <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest">最新リリースを見る</a>
 </p>
 
 ## 概要
 
-このリポジトリは [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader) の個人フォークです。変更しているのはデスクトップ UI とダウンロードの転送層だけで、サイトの取得・字幕・Watcher・CLI・Docker は上流のままです。
+このリポジトリは [Alos21750/UAV-Downloader](https://github.com/Alos21750/UAV-Downloader) の個人フォークです。変更しているのはデスクトップ UI とダウンロードの転送層だけで、サイトの取得・字幕・CLI・Docker は上流のままです。上流 Watcher の定期追跡スケジュールは同じ HTML デスクトップアプリに統合しています。
 
 上流の主な機能：
 
@@ -40,6 +36,7 @@
 - **新しいデスクトップ UI（既定で有効）**：CustomTkinter の画面を、HTML/CSS/JS の単一ページを pywebview で表示する形に置き換えました。タブは閲覧・ダウンロード・ライブラリ・履歴・設定の 5 つです。従来の Tk UI も `uav-browser --ui tk` で使えます。
 - **ビデオモード / 低トラフィックモード**：閲覧ページは既定で大きなカバーカードを並べ、カバーやタイトルをクリックするとアプリ内の視聴ページを開きます（下記）。項目を選ぶと下部に一括操作バーが表示されます。ヘッダーの「低トラフィックモード」で従来のコンパクトな画面に切り替えられます（`ui_mode` 設定として保存）。
 - **アプリ内視聴ページ**：閲覧カードや履歴の「再生」ボタンはシステムのブラウザーを開かず、アプリ内で hanime1.me 風の詳細ページを開きます。埋め込みプレイヤー（Hanime1 は複数画質の MP4 に対応しシークと画質選択が可能、JableTV・MissAV・SupJav・Huangguo の HLS は同一オリジンのメディアリレー経由で内蔵 hls.js により再生しシーク可能）、タイトル、再生数・いいね・投稿者・日付・長さ、ジャンルとタグ、説明、クリックで開ける関連動画を表示し、「戻る」「プレビュー ↗」（元サイトで開く）「ダウンロード」を用意します。メディアリレーは現在のページで解決した再生・セグメント URL のみをプロキシし（サイトに必要な Referer/Origin/CDN 認証ヘッダーを付与）、HLS プレイリストを同一オリジンのランダムトークンパスに書き換えます。バックエンドは `src/uav_downloader/web/watch.py`、内蔵 hls.js 1.7.4（Apache-2.0、`THIRD_PARTY_NOTICES.md` 参照）。
+- **Watcher をデスクトップアプリに統合**：従来別アプリだった `UAV_Watcher.exe` は単独配布せず、定期追跡機能を HTML UI の「Watcher」タブに移しました。5 サイト/カテゴリの選択、既定およびサイト別の保存先/基準日、MissAV のバージョン優先、自動字幕、黄果コレクション、スキャンスケジュール（時間間隔または毎日の時刻）、監視の開始/停止、今すぐチェック、リアルタイムの状態/進捗/ログに対応します。設定は従来の Watcher 状態ディレクトリ（書き込み可能な `.uav-watcher` または `%APPDATA%\UAV Downloader\watch` の `config.json` / `seen.json`）をそのまま使うため、既存のカテゴリ選択と履歴を引き継ぎます。解像度・ファイル名モード・ワーカー数・速度制限・認識品質・プロキシ・テーマ・言語は閲覧ページと共有し、設定タブで指定します。終了時は監視スレッドを安全に停止します。旧 Tk 版の `uav-watcher` コマンドはソース/互換用に残りますが、リリースは単一の `UAV_Browser.exe` のみです。
 - **ライブラリ**：ダウンロードフォルダー内の動画を走査し、キューとローカル索引からタイトル・サイト・解像度を補完して、不足しているカバーを自動取得します。「再生」や「フォルダーを開く」ができます。
 - **履歴**：閲覧ページで開いた動画（タイトル・サイト・カバー・視聴日時）を新しい順に記録します。検索、再視聴、直接ダウンロード、履歴の消去ができます。保存先は `%APPDATA%\UAV Downloader\watch_history.json`（最大 300 件、URL で重複排除）。
 - **すべて再試行**：未完了・失敗・一時停止・キャンセルの項目に加え、「ダウンロード済みだが字幕エラーあり」の項目もまとめて再試行します。
@@ -72,7 +69,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 追加したテスト：`tests/test_web_desktop_{app,server,ui}.py`（新 UI）、`tests/test_watch.py`（視聴ページとメディアリレー）、`tests/test_library.py`（ライブラリ）、`tests/test_history.py`（視聴履歴）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（設定キャッシュ）。
+- 追加したテスト：`tests/test_web_desktop_{app,server,ui}.py`（新 UI）、`tests/test_watch.py`（視聴ページとメディアリレー）、`tests/test_web_watcher.py`（HTML Watcher バックエンド）、`tests/test_library.py`（ライブラリ）、`tests/test_history.py`（視聴履歴）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（設定キャッシュ）。
 - `tests/` のその他のファイルは上流の既存テストです。
 
 ## Stars とアクティビティ

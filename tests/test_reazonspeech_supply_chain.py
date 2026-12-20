@@ -54,8 +54,6 @@ def test_windows_ci_attests_and_uploads_only_end_user_app_assets():
     assert 'UAV_SHA256SUMS.txt' in workflow
     for asset in (
         'UAV_Browser.exe',
-        'UAV_Watcher.exe',
-        'UAV_Watcher_portable.zip',
     ):
         assert f'dist/{asset}' in workflow
     for legacy_asset in (

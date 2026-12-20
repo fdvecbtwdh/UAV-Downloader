@@ -41,8 +41,9 @@ Downloader` and `%APPDATA%\JableTV Downloader`.
 
 ## Release and updater compatibility
 
-Current releases contain only `UAV_Browser.exe`, `UAV_Watcher.exe`,
-`UAV_Watcher_portable.zip`, and `UAV_SHA256SUMS.txt`. ALOS v3.0 and Jable v2
+Current releases ship a single desktop application, `UAV_Browser.exe`, which
+now includes the Watcher controls as an in-app tab; the old separate
+`UAV_Watcher.exe` and portable ZIP are no longer built. ALOS v3.0 and Jable v2
 aliases are no longer attached. The fixed UAV AI components remain available
 from v3.1.0 and are fetched automatically on first use instead of being copied
 into every application release. Users of older versions should download the

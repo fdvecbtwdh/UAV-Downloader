@@ -120,6 +120,12 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                               lambda data: service.clash_status()),
         '/api/clash/test': (set(), set(), 0,
                             lambda data: service.clash_test()),
+        '/api/history': (set(), set(), 0, lambda data: service.history()),
+        '/api/history/add': (
+            {'url', 'title', 'site', 'thumbnail', 'duration'}, {'url'}, 0,
+            lambda data: service.history_add(data)),
+        '/api/history/clear': (set(), set(), 0,
+                               lambda data: service.history_clear()),
     }
 
     class Handler(BaseHTTPRequestHandler):

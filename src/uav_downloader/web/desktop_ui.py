@@ -13,6 +13,7 @@ HTML = r'''<!doctype html>
 <button type="button" class="tab-btn active" role="tab" id="tabBrowse" data-tab="browse" aria-controls="viewBrowse" aria-selected="true" data-i18n="tabBrowse">Browse</button>
 <button type="button" class="tab-btn" role="tab" id="tabDownloads" data-tab="downloads" aria-controls="viewDownloads" aria-selected="false" data-i18n="tabDownloads">Downloads</button>
 <button type="button" class="tab-btn" role="tab" id="tabLibrary" data-tab="library" aria-controls="viewLibrary" aria-selected="false" data-i18n="tabLibrary">Library</button>
+<button type="button" class="tab-btn" role="tab" id="tabHistory" data-tab="history" aria-controls="viewHistory" aria-selected="false" data-i18n="tabHistory">History</button>
 <button type="button" class="tab-btn" role="tab" id="tabSettings" data-tab="settings" aria-controls="viewSettings" aria-selected="false" data-i18n="tabSettings">Settings</button>
 </nav>
 <button type="button" id="uiModeToggle" class="mode-toggle" aria-pressed="false" data-i18n="lowTrafficMode">Low-traffic mode</button>
@@ -121,6 +122,18 @@ HTML = r'''<!doctype html>
 </div>
 <p id="libEmpty" class="empty-hint" data-i18n="libraryEmpty" hidden>No downloaded videos yet.</p>
 <div id="libGrid" class="video-grid" role="region" aria-label="Library" data-i18n-aria-label="libraryLabel"></div>
+</section>
+<section id="viewHistory" class="view" role="tabpanel" aria-labelledby="tabHistory" hidden>
+<div class="panel browse-controls">
+<div class="lib-toolbar">
+<input id="histSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search history…" data-i18n-placeholder="historySearchPlaceholder">
+<button type="button" id="histClear" data-i18n="historyClear">Clear history</button>
+</div>
+<p id="histStatus" class="status-line" role="status" aria-live="polite"></p>
+<p id="histCount" class="counts-line"></p>
+</div>
+<p id="histEmpty" class="empty-hint" data-i18n="historyEmpty" hidden>No watch history yet.</p>
+<div id="histGrid" class="video-grid" role="region" aria-label="Watch history" data-i18n-aria-label="historyLabel"></div>
 </section>
 <section id="viewSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
 <div class="panel settings-panel">
@@ -493,7 +506,7 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 JS = r'''"use strict";
 const I18N = {
   "en": {
-    "tabBrowse": "Browse", "tabDownloads": "Downloads", "tabLibrary": "Library", "tabSettings": "Settings", "tabsLabel": "Sections",
+    "tabBrowse": "Browse", "tabDownloads": "Downloads", "tabLibrary": "Library", "tabHistory": "History", "tabSettings": "Settings", "tabsLabel": "Sections",
     "siteLabel": "Site", "categoriesLabel": "Categories", "videosLabel": "Videos", "pagerLabel": "Pagination",
     "searchLabel": "Search query", "searchPlaceholder": "Search videos…", "search": "Search", "selectedCount": "{n} selected",
     "downloadSelected": "Download selected", "clearSelection": "Clear selection", "prev": "Previous", "next": "Next",
@@ -564,10 +577,14 @@ const I18N = {
     "clashUnavailable": "Cannot reach the Clash controller. Make sure Clash is running and check the controller settings.",
     "clashProgress": "Testing {done}/{total}…", "clashDone": "Done: {ok} available, {failed} unavailable ({total} checks)",
     "clashFailed": "Test failed: {error}", "clashFailCell": "unavailable", "clashSaved": "Clash settings saved",
-    "clashResultsLabel": "Node availability results"
+    "clashResultsLabel": "Node availability results",
+    "historyLabel": "Watch history", "historySearchPlaceholder": "Search history…", "historyClear": "Clear history",
+    "historyEmpty": "No watch history yet.", "historyLoading": "Loading history…", "historyCount": "{n} item(s)",
+    "historyShowing": "Showing {shown} of {total}", "historyNoMatch": "No history items match the search.",
+    "historyClearConfirm": "Clear the whole watch history?"
   },
   "zh": {
-    "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabSettings": "设置", "tabsLabel": "分区",
+    "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabHistory": "历史", "tabSettings": "设置", "tabsLabel": "分区",
     "siteLabel": "站点", "categoriesLabel": "分类", "videosLabel": "视频", "pagerLabel": "分页",
     "searchLabel": "搜索关键词", "searchPlaceholder": "搜索视频…", "search": "搜索", "selectedCount": "已选 {n} 项",
     "downloadSelected": "下载所选", "clearSelection": "清除所选", "prev": "上一页", "next": "下一页",
@@ -638,7 +655,11 @@ const I18N = {
     "clashUnavailable": "无法连接 Clash 控制接口，请确认 Clash 正在运行并检查控制器设置。",
     "clashProgress": "测试中 {done}/{total}…", "clashDone": "测试完成：{ok} 个可用，{failed} 个不可用（共 {total} 项）",
     "clashFailed": "测试失败：{error}", "clashFailCell": "不可用", "clashSaved": "Clash 设置已保存",
-    "clashResultsLabel": "节点可用性结果"
+    "clashResultsLabel": "节点可用性结果",
+    "historyLabel": "观看历史", "historySearchPlaceholder": "搜索历史…", "historyClear": "清空历史",
+    "historyEmpty": "还没有观看记录。", "historyLoading": "正在读取历史…", "historyCount": "{n} 条记录",
+    "historyShowing": "显示 {shown} / 共 {total}", "historyNoMatch": "没有符合条件的记录。",
+    "historyClearConfirm": "清空全部观看历史？"
   }
 };
 
@@ -732,6 +753,12 @@ const state = {
   libObserver: null,
   libGen: 0,
   libSearchTimer: null,
+  historyItems: [],
+  historyLoaded: false,
+  historyBusy: false,
+  histQuery: "",
+  histStatus: null,
+  histSearchTimer: null,
   categoryCache: new Map(),
   clashInfo: null,
   clashJob: null,
@@ -1346,6 +1373,8 @@ function updateDynamicI18n() {
   $("tabLibrary").textContent = t("tabLibrary");
   if (state.libraryLoaded) renderLibrary();
   else renderLibraryStatus();
+  if (state.historyLoaded) renderHistory();
+  else renderStatus($("histStatus"), state.histStatus);
 }
 
 function applyI18n() {
@@ -1391,6 +1420,7 @@ function applyUiMode() {
     toggle.setAttribute("aria-pressed", lite ? "true" : "false");
   }
   for (const card of state.cardByUrl.values()) card.previewBtn.textContent = previewLabel();
+  if (state.historyLoaded) renderHistory();
 }
 
 async function toggleUiMode() {
@@ -1570,6 +1600,7 @@ function buildVideoCard(video, site, gen) {
     previewBtn.disabled = true;
     try {
       await api("/api/open_url", {url: video.url});
+      recordHistory(video, site);
     } catch (error) {
       if (!error.auth) setBrowseStatus({raw: error.message});
     } finally {
@@ -2237,6 +2268,162 @@ async function fetchLibraryCovers() {
   }
 }
 
+function setHistStatus(status) {
+  state.histStatus = status;
+  renderStatus($("histStatus"), status);
+}
+
+function historyFilteredItems() {
+  const items = Array.isArray(state.historyItems)
+    ? state.historyItems.filter(item => item && typeof item.url === "string" && item.url)
+    : [];
+  const query = String(state.histQuery || "").trim().toLowerCase();
+  if (!query) return items;
+  return items.filter(item => {
+    const text = [item.title, item.site, item.url].map(value => typeof value === "string" ? value : "").join(" ").toLowerCase();
+    return text.includes(query);
+  });
+}
+
+function formatHistoryTime(value) {
+  const stamp = Number(value);
+  if (!Number.isFinite(stamp) || stamp <= 0) return "";
+  const date = new Date(stamp * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString();
+}
+
+function buildHistoryCard(item) {
+  const root = el("article", "video-card lib-card hist-card");
+  root.dataset.url = item.url;
+  const thumb = buildThumbBox("video-thumb");
+  if (item.duration) thumb.box.append(el("span", "duration", String(item.duration)));
+  const title = el("h3", "video-title", String(item.title || item.url));
+  const metaParts = [];
+  if (item.site) metaParts.push(String(item.site));
+  const when = formatHistoryTime(item.watched_at);
+  if (when) metaParts.push(when);
+  const meta = el("p", "dl-meta lib-meta", metaParts.join(" · "));
+  const actions = el("div", "card-actions");
+  const watchBtn = el("button", "lib-play primary", previewLabel());
+  watchBtn.type = "button";
+  const downloadBtn = el("button", "card-download", t("download"));
+  downloadBtn.type = "button";
+  actions.append(watchBtn, downloadBtn);
+  root.append(thumb.box, title, meta, actions);
+  const open = async () => {
+    if (watchBtn.disabled) return;
+    watchBtn.disabled = true;
+    try {
+      await api("/api/open_url", {url: item.url});
+    } catch (error) {
+      if (!error.auth) setHistStatus({raw: error.message});
+    } finally {
+      watchBtn.disabled = false;
+    }
+  };
+  watchBtn.addEventListener("click", open);
+  thumb.box.addEventListener("click", () => { if (isVideoMode()) open(); });
+  title.addEventListener("click", () => { if (isVideoMode()) open(); });
+  downloadBtn.addEventListener("click", async () => {
+    if (downloadBtn.disabled) return;
+    downloadBtn.disabled = true;
+    try {
+      const data = await api("/api/downloads/add", {urls: [item.url]});
+      if (data.message) setHistStatus({raw: data.message});
+      useSnapshot(data);
+    } catch (error) {
+      if (!error.auth) setHistStatus({raw: error.message});
+    } finally {
+      downloadBtn.disabled = false;
+    }
+  });
+  if (typeof item.thumbnail === "string" && item.thumbnail) {
+    enqueueThumb(item.thumbnail, item.site || "", thumb.img, null, 1);
+  } else {
+    markThumbFailed(thumb.img);
+  }
+  return root;
+}
+
+function renderHistory() {
+  const all = Array.isArray(state.historyItems)
+    ? state.historyItems.filter(item => item && typeof item.url === "string" && item.url)
+    : [];
+  const items = historyFilteredItems();
+  if (state.historyLoaded && all.length > 0 && items.length === 0) {
+    state.histStatus = {key: "historyNoMatch"};
+  } else if (state.histStatus && state.histStatus.key === "historyNoMatch") {
+    state.histStatus = null;
+  }
+  renderStatus($("histStatus"), state.histStatus);
+  const frag = document.createDocumentFragment();
+  for (const item of items) frag.append(buildHistoryCard(item));
+  $("histGrid").replaceChildren(frag);
+  const counts = $("histCount");
+  if (counts) {
+    if (!state.historyLoaded) setText(counts, "");
+    else if (String(state.histQuery || "").trim()) setText(counts, t("historyShowing", {shown: items.length, total: all.length}));
+    else setText(counts, t("historyCount", {n: all.length}));
+  }
+  const empty = $("histEmpty");
+  if (empty) empty.hidden = !(state.historyLoaded && all.length === 0);
+  const clearBtn = $("histClear");
+  if (clearBtn) clearBtn.disabled = !all.length;
+}
+
+async function loadHistory() {
+  if (state.historyBusy) return;
+  if (!state.token || state.authStopped) return;
+  state.historyBusy = true;
+  state.histStatus = {key: "historyLoading"};
+  renderHistory();
+  try {
+    const data = await api("/api/history", {});
+    state.historyItems = Array.isArray(data.items) ? data.items : [];
+    state.historyLoaded = true;
+    state.histStatus = null;
+  } catch (error) {
+    if (!error.auth) state.histStatus = {raw: error.message};
+  } finally {
+    state.historyBusy = false;
+    renderHistory();
+  }
+}
+
+async function recordHistory(video, site) {
+  if (!video || typeof video.url !== "string" || !video.url) return;
+  try {
+    const data = await api("/api/history/add", {
+      url: video.url,
+      title: typeof video.title === "string" ? video.title : "",
+      site: typeof site === "string" ? site : "",
+      thumbnail: typeof video.thumbnail === "string" ? video.thumbnail : "",
+      duration: video.duration === undefined || video.duration === null ? "" : String(video.duration)
+    });
+    if (data && Array.isArray(data.items)) {
+      state.historyItems = data.items;
+      state.historyLoaded = true;
+      if (state.tab === "history") renderHistory();
+    }
+  } catch (_error) {
+    // History bookkeeping must never break opening a video.
+  }
+}
+
+async function handleHistoryClear() {
+  if (!state.historyItems.length) return;
+  if (typeof window.confirm === "function" && !window.confirm(t("historyClearConfirm"))) return;
+  try {
+    const data = await api("/api/history/clear", {});
+    state.historyItems = Array.isArray(data.items) ? data.items : [];
+    state.histStatus = null;
+    renderHistory();
+  } catch (error) {
+    if (!error.auth) setHistStatus({raw: error.message});
+  }
+}
+
 function renderProxyStatus() {
   const node = $("proxyStatus");
   if (!node) return;
@@ -2691,7 +2878,7 @@ function setupDesktopBridge() {
 }
 
 function switchTab(name) {
-  if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "settings") name = "browse";
+  if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "history" && name !== "settings") name = "browse";
   state.tab = name;
   if (name !== "downloads") clearPollTimer();
   for (const btn of document.querySelectorAll(".tab-btn")) {
@@ -2703,9 +2890,11 @@ function switchTab(name) {
   $("viewBrowse").hidden = name !== "browse";
   $("viewDownloads").hidden = name !== "downloads";
   $("viewLibrary").hidden = name !== "library";
+  $("viewHistory").hidden = name !== "history";
   $("viewSettings").hidden = name !== "settings";
   if (name === "downloads" && state.token && !state.authStopped && !state.pollStopped) pollDownloads();
   if (name === "library" && state.token && !state.authStopped && !state.libraryBusy) loadLibrary();
+  if (name === "history" && state.token && !state.authStopped) loadHistory();
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
   if (name === "settings" && state.token && !state.authStopped) loadClashStatus();
 }
@@ -2763,6 +2952,15 @@ function bindEvents() {
     }, 120);
   });
   $("libRefresh").addEventListener("click", () => { if (!state.libraryBusy) loadLibrary(); });
+  $("histSearch").addEventListener("input", () => {
+    if (state.histSearchTimer !== null) clearTimeout(state.histSearchTimer);
+    state.histSearchTimer = setTimeout(() => {
+      state.histSearchTimer = null;
+      state.histQuery = $("histSearch").value;
+      renderHistory();
+    }, 120);
+  });
+  $("histClear").addEventListener("click", handleHistoryClear);
   $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
   $("prefResolution").addEventListener("change", () => savePref("resolution", $("prefResolution").value));
   $("saveWorkers").addEventListener("click", saveWorkersPref);

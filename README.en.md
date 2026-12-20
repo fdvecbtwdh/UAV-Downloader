@@ -37,9 +37,10 @@ This page only describes the fork's changes; `docs/` and `MANUAL.th.md` keep the
 
 ## What this fork changes
 
-- **New desktop UI (default)**: replaces the CustomTkinter GUI with an embedded HTML/CSS/JS single page hosted in pywebview, with four tabs: Browse, Downloads, Library and Settings. The old Tk UI is still available with `uav-browser --ui tk`.
+- **New desktop UI (default)**: replaces the CustomTkinter GUI with an embedded HTML/CSS/JS single page hosted in pywebview, with five tabs: Browse, Downloads, Library, History and Settings. The old Tk UI is still available with `uav-browser --ui tk`.
 - **Video mode / low-traffic mode**: Browse defaults to large cover cards; clicking a cover or title opens the source page, and selecting items reveals a floating batch bar. The "Low-traffic mode" toggle in the header switches back to the compact layout (`ui_mode` pref, persisted).
 - **Library**: scans videos in the download folder, fills title/site/resolution from the queue and a local index, fetches missing covers, and lets you play a video or open its folder.
+- **History**: records the videos you open from Browse (title, site, cover, watch time), newest first; search, re-open, download directly, or clear it. Stored in `%APPDATA%\UAV Downloader\watch_history.json` (up to 300 entries, de-duplicated by URL).
 - **Retry all**: requeues unfinished, failed, paused and cancelled rows plus finished rows that carry a subtitle error.
 - **Network error hints**: common network errors get a one-line suggestion underneath, e.g. "Timed out — try checking your proxy (e.g. Clash) or switching node, then retry."
 - **Clash node availability test** (Settings → Clash node test): through the local Clash / mihomo controller, tests every node of the active group against the five sites and shows the result as a table. Auto-discovers the Clash Party named pipe on Windows, or uses an HTTP controller with a secret; timeout, concurrency, auto-test interval and group are all in Settings.
@@ -70,7 +71,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_library.py` (library), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
+- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_library.py` (library), `tests/test_history.py` (watch history), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
 - The rest of `tests/` are upstream's existing tests.
 
 ## Stars and activity

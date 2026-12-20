@@ -47,7 +47,11 @@ def _cli_segment(start_ms, end_ms, text='同じ言葉'):
     }
 
 
-def test_default_recognition_quality_uses_the_cpu_auto_engine():
+def test_default_recognition_quality_uses_the_cpu_auto_engine(tmp_path, monkeypatch):
+    # Ignore any real user preferences so a local "quality" choice cannot
+    # break this check of the built-in default.
+    monkeypatch.setattr(
+        config, '_ui_prefs_path', lambda: str(tmp_path / 'ui_prefs.json'))
     profile = subtitles.recognition_profile(config.get_recognition_quality())
 
     assert profile.key == 'auto'

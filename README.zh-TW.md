@@ -37,9 +37,10 @@
 
 ## 本分支的改動
 
-- **新的桌面介面（預設啟用）**：用內嵌 HTML/CSS/JS 的 pywebview 單頁替換原本的 CustomTkinter 介面，分瀏覽、下載、庫存、設定四個分頁；舊 Tk 介面仍可用（`uav-browser --ui tk`）。
+- **新的桌面介面（預設啟用）**：用內嵌 HTML/CSS/JS 的 pywebview 單頁替換原本的 CustomTkinter 介面，分瀏覽、下載、庫存、歷史、設定五個分頁；舊 Tk 介面仍可用（`uav-browser --ui tk`）。
 - **影片模式 / 低流量模式**：瀏覽頁預設大封面卡片，點封面或標題開啟原站播放頁，勾選後底部浮出批次操作列；頂欄「低流量模式」可切回原本的緊湊介面（偏好 `ui_mode`，持久化保存）。
 - **庫存**：掃描下載目錄中的影片，用佇列與本機索引補全標題、站點、解析度，自動補齊缺少的封面，可「播放」或「開啟資料夾」。
+- **歷史**：記錄你在瀏覽頁開啟過的影片（標題、站點、封面、觀看時間），依最近觀看排序，可搜尋、重新觀看、直接下載或清空；紀錄儲存在 `%APPDATA%\UAV Downloader\watch_history.json`（最多 300 筆，依網址去重）。
 - **全部重試**：一鍵重排未完成、失敗、暫停、取消，以及「已下載但帶字幕失敗」的項目。
 - **網路錯誤提示**：常見網路錯誤下方附一行處理建議，例如「連線逾時，請嘗試檢查代理（如 Clash）或切換節點後重試」。
 - **Clash 節點可用性測試**（設定 → Clash 節點測試）：經本機 Clash / mihomo 控制器，測出目前分組所有節點 × 五個站點的延遲與可用性並以表格顯示；預設自動發現 Clash Party 具名管道，也可填 HTTP 控制器位址與金鑰，逾時、並發、自動測試間隔、分組等參數都在設定裡。
@@ -70,7 +71,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 新增測試：`tests/test_web_desktop_{app,server,ui}.py`（新介面）、`tests/test_library.py`（庫存）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好快取）。
+- 新增測試：`tests/test_web_desktop_{app,server,ui}.py`（新介面）、`tests/test_library.py`（庫存）、`tests/test_history.py`（觀看歷史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好快取）。
 - `tests/` 下其餘檔案為上游原有測試。
 
 ## Stars 與專案活動

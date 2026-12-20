@@ -60,6 +60,7 @@ from uav_downloader.sites.huangguo import HuangguoBrowser
 from uav_downloader.sites.supjav import SupJavBrowser
 from uav_downloader.ui.preview import open_video_preview
 from uav_downloader.web import clash as clash_module
+from uav_downloader.web import history as history_module
 from uav_downloader.web import library as library_module
 
 
@@ -440,6 +441,72 @@ class DesktopService:
 
     def open_library_video(self, name) -> dict:
         return {'opened': bool(library_module.open_video(self.dest, name))}
+
+    # ── Watch history ────────────────────────────────────────────────
+    def _history_path(self) -> str:
+        try:
+            directory = os.path.dirname(os.path.abspath(self._csv_path))
+        except Exception:
+            directory = os.path.expanduser('~')
+        return os.path.join(directory, history_module.HISTORY_FILENAME)
+
+    def history(self) -> dict:
+        items = history_module.load_history(self._history_path())
+        for item in items:
+            thumbnail = item.get('thumbnail') or ''
+            if thumbnail:
+                self._allow_thumbnail(thumbnail)
+        return {'items': items}
+
+    def history_add(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise ValueError('Invalid history entry')
+        url = data.get('url')
+        if not isinstance(url, str):
+            raise ValueError('Invalid history URL')
+        url = url.strip()
+        if not 1 <= len(url) <= history_module.MAX_URL:
+            raise ValueError('Invalid history URL')
+        if _CONTROL_RE.search(url) or any(ch.isspace() for ch in url):
+            raise ValueError('Invalid history URL')
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            raise ValueError('Invalid history URL') from None
+        if parsed.scheme.lower() not in {'http', 'https'} or not parsed.hostname:
+            raise ValueError('Invalid history URL')
+        values = {}
+        for key, limit in (
+                ('title', history_module.MAX_TITLE),
+                ('site', history_module.MAX_SITE),
+                ('thumbnail', history_module.MAX_THUMBNAIL),
+                ('duration', history_module.MAX_DURATION)):
+            value = data.get(key, '')
+            if value is None:
+                value = ''
+            if not isinstance(value, str):
+                raise ValueError(f'Invalid history {key}')
+            if _CONTROL_RE.search(value):
+                raise ValueError(f'Invalid history {key}')
+            values[key] = value[:limit]
+        thumbnail = values['thumbnail'].strip()
+        if thumbnail and not thumbnail.startswith(('http://', 'https://')):
+            thumbnail = ''
+        items = history_module.record_history(
+            self._history_path(),
+            url=url,
+            title=values['title'].strip(),
+            site=values['site'].strip(),
+            thumbnail=thumbnail,
+            duration=values['duration'].strip(),
+        )
+        if thumbnail:
+            self._allow_thumbnail(thumbnail)
+        return {'items': items}
+
+    def history_clear(self) -> dict:
+        history_module.clear_history(self._history_path())
+        return {'items': []}
 
     # ── Clash controller ─────────────────────────────────────────────
     def _clash_client(self):

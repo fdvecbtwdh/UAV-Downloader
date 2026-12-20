@@ -39,6 +39,9 @@ def test_html_shell_and_asset_links():
         'id="cntDone"', 'id="cntPaused"', 'id="speedTest"', 'id="speedLatency"',
         'id="tabLibrary"', 'id="viewLibrary"', 'id="libSearch"', 'id="libRefresh"',
         'id="libStatus"', 'id="libCounts"', 'id="libEmpty"', 'id="libGrid"',
+        'id="tabHistory"', 'id="viewHistory"', 'id="histSearch"',
+        'id="histClear"', 'id="histStatus"', 'id="histCount"',
+        'id="histEmpty"', 'id="histGrid"',
         'id="uiModeToggle"', 'id="selectionBar"',
         'id="clashMode"', 'id="clashController"', 'id="clashSecret"',
         'id="clashPipe"', 'id="clashGroup"', 'id="clashTimeout"',
@@ -123,6 +126,7 @@ def test_js_uses_contract_endpoints():
         '/api/cf', '/api/cf/get', '/api/cf/save', '/api/cf/clear',
         '/api/speedtest', '/api/open_url', '/api/downloads/retry_all',
         '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
+        '/api/history', '/api/history/add', '/api/history/clear',
     ):
         assert f'"{path}"' in JS, path
 
@@ -183,7 +187,7 @@ def test_library_tab_wiring():
     tag = tab_btn.group(0)
     assert 'class="tab-btn"' in tag and 'role="tab"' in tag and 'data-tab="library"' in tag
     assert 'aria-controls="viewLibrary"' in tag and 'data-i18n="tabLibrary"' in tag
-    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 4
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 5
     assert HTML.index('id="tabDownloads"') < HTML.index('id="tabLibrary"') < HTML.index('id="tabSettings"')
     assert HTML.index('id="viewDownloads"') < HTML.index('id="viewLibrary"') < HTML.index('id="viewSettings"')
     assert 'name !== "library"' in JS
@@ -385,6 +389,55 @@ def test_network_error_hints_wired():
     # Messages that already carry advice do not get a second hint.
     advice = re.search(r'const HINT_ADVICE_RE = /(.*)/i;', JS)
     assert advice and '请重试' in advice.group(1) and 'please try' in advice.group(1)
+
+
+def test_history_tab_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('tabHistory', 'History', '历史'),
+        ('historyLabel', 'Watch history', '观看历史'),
+        ('historySearchPlaceholder', 'Search history…', '搜索历史…'),
+        ('historyClear', 'Clear history', '清空历史'),
+        ('historyEmpty', 'No watch history yet.', '还没有观看记录。'),
+        ('historyLoading', 'Loading history…', '正在读取历史…'),
+        ('historyCount', '{n} item(s)', '{n} 条记录'),
+        ('historyShowing', 'Showing {shown} of {total}', '显示 {shown} / 共 {total}'),
+        ('historyNoMatch', 'No history items match the search.', '没有符合条件的记录。'),
+        ('historyClearConfirm', 'Clear the whole watch history?', '清空全部观看历史？'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+    tab_btn = re.search(r'<button[^>]*\bid="tabHistory"[^>]*>', HTML)
+    assert tab_btn, 'tabHistory button missing'
+    tag = tab_btn.group(0)
+    assert 'class="tab-btn"' in tag and 'role="tab"' in tag and 'data-tab="history"' in tag
+    assert 'aria-controls="viewHistory"' in tag and 'data-i18n="tabHistory"' in tag
+    assert HTML.index('id="tabLibrary"') < HTML.index('id="tabHistory"') < HTML.index('id="tabSettings"')
+    assert HTML.index('id="viewLibrary"') < HTML.index('id="viewHistory"') < HTML.index('id="viewSettings"')
+    for marker in (
+            'id="viewHistory"', 'id="histSearch"', 'id="histClear"',
+            'id="histStatus"', 'id="histCount"', 'id="histEmpty"', 'id="histGrid"'):
+        assert marker in HTML, marker
+    for needle in (
+        'api("/api/history", {})',
+        'api("/api/history/add", {',
+        'api("/api/history/clear", {})',
+        'function loadHistory()',
+        'function renderHistory()',
+        'function buildHistoryCard(',
+        'function recordHistory(video, site)',
+        'function handleHistoryClear()',
+        'recordHistory(video, site);',
+        '$("histClear").addEventListener("click", handleHistoryClear)',
+        '$("histSearch").addEventListener("input"',
+        'if (name === "history" && state.token && !state.authStopped) loadHistory();',
+        '$("viewHistory").hidden = name !== "history";',
+        'state.tab === "history"',
+        'state.histSearchTimer',
+        'window.confirm(t("historyClearConfirm"))',
+    ):
+        assert needle in JS, needle
+    assert 'name !== "history"' in JS
 
 
 def test_clash_panel_wired():

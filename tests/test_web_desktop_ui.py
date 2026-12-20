@@ -42,6 +42,11 @@ def test_html_shell_and_asset_links():
         'id="tabHistory"', 'id="viewHistory"', 'id="histSearch"',
         'id="histClear"', 'id="histStatus"', 'id="histCount"',
         'id="histEmpty"', 'id="histGrid"',
+        'id="viewWatch"', 'id="watchBack"', 'id="watchOpenSource"',
+        'id="watchDownload"', 'id="watchStatus"', 'id="watchVideo"',
+        'id="watchSource"', 'id="watchTitle"', 'id="watchMeta"',
+        'id="watchTags"', 'id="watchDesc"', 'id="watchRelatedSection"',
+        'id="watchRelated"',
         'id="uiModeToggle"', 'id="selectionBar"',
         'id="clashMode"', 'id="clashController"', 'id="clashSecret"',
         'id="clashPipe"', 'id="clashGroup"', 'id="clashTimeout"',
@@ -127,6 +132,7 @@ def test_js_uses_contract_endpoints():
         '/api/speedtest', '/api/open_url', '/api/downloads/retry_all',
         '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
         '/api/history', '/api/history/add', '/api/history/clear',
+        '/api/watch/info',
     ):
         assert f'"{path}"' in JS, path
 
@@ -283,7 +289,7 @@ def test_js_syntax_with_node(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_card_preview_button_opens_supported_site_page():
+def test_card_preview_button_opens_in_app_watch_view():
     assert build_endpoint_used('/api/open_url')
     assert 'card-preview' in JS
     assert 'previewBtn' in JS
@@ -294,7 +300,7 @@ def test_card_preview_button_opens_supported_site_page():
     start = JS.find('previewBtn.addEventListener("click"')
     assert start > 0
     snippet = JS[start:start + 460]
-    assert '/api/open_url' in snippet and 'video.url' in snippet
+    assert 'openWatch' in snippet and 'video.url' in snippet
     # The preview button is created per card and refreshed with the language.
     assert 'actions.append(previewBtn, selectBtn, downloadBtn)' in JS
     assert 'function previewLabel()' in JS
@@ -545,3 +551,105 @@ def test_retry_all_button_wired_to_backend():
     assert tables['en']['retryAll'] == 'Retry all'
     assert tables['zh']['retryAll'] == '全部重试'
     assert tables['en']['retriedCount'] and tables['zh']['retriedCount']
+
+
+def test_watch_view_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('watchBack', '← Back', '← 返回'),
+        ('watchSourceLabel', 'Source', '清晰度'),
+        ('watchRelated', 'Related videos', '相关视频'),
+        ('watchNoSource', 'No playable source found.', '没有可用的播放源。'),
+        ('watchViews', '{n} views', '{n} 次观看'),
+        ('watchLikes', '{n} likes', '{n} 个赞'),
+        ('watchUploader', 'Uploader: {name}', '上传者：{name}'),
+        ('watchDate', 'Released: {date}', '上架：{date}'),
+        ('watchDuration', 'Duration: {duration}', '时长：{duration}'),
+        ('hlsLoadFailed', 'Could not load the video player.', '无法加载视频播放器。'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+
+    assert HTML.index('id="viewHistory"') < HTML.index('id="viewWatch"') < HTML.index('id="viewSettings"')
+    assert 'id="viewWatch" class="view watch-view" hidden' in HTML
+    assert '<video id="watchVideo" controls playsinline preload="metadata">' in HTML
+    assert '<select id="watchSource">' in HTML
+    assert 'for="watchSource" data-i18n="watchSourceLabel"' in HTML
+    assert '<section class="watch-related" id="watchRelatedSection">' in HTML
+    assert 'id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"' in HTML
+    assert len(re.findall(r'class="tab-btn[^"]*"', HTML)) == 5
+    assert HTML.count('class="tab-btn active"') == 1
+
+    for needle in (
+        'api("/api/watch/info", {url})',
+        '"/hls.js"',
+        'function openWatch(',
+        'function renderWatch(',
+        'function renderWatchRelated(',
+        'function playWatchSource(',
+        'async function loadHls()',
+        'function showWatchView()',
+        'function stopWatchPlayback()',
+        'new Hls({enableWorker: false})',
+        'hls.loadSource(source.url)',
+        'hls.attachMedia(video)',
+        'recordHistory(video, site);',
+        'fetch("/api/thumb"',
+        'data.cover',
+        'URL.createObjectURL(blob)',
+        'URL.revokeObjectURL(state.watchCoverUrl)',
+        'state.watchCoverUrl = null',
+        'state.watchHlsPromise',
+        'state.watchSeq++',
+        'watch: null',
+        'watchBusy: false',
+        'watchSeq: 0',
+        'watchHls: null',
+        'watchHlsPromise: null',
+        'watchCoverUrl: null',
+        '$("watchBack").addEventListener("click"',
+        '$("watchOpenSource").addEventListener("click"',
+        '$("watchDownload").addEventListener("click"',
+        '$("watchSource").addEventListener("change"',
+        '$("viewWatch").hidden = true;',
+        'showWatchView();',
+        'stopWatchPlayback();',
+        'renderStatus($("watchStatus"), {key: "watchNoSource"})',
+        't("watchDate", {date:',
+        't("watchDuration", {duration:',
+        't("watchViews", {n:',
+        't("watchLikes", {n:',
+        't("watchUploader", {name:',
+        't("watchSourceLabel")',
+        't("hlsLoadFailed")',
+        'item.thumbnail',
+        'state.thumbInfo.set(thumb.img',
+        'markThumbFailed(thumb.img)',
+        'watch-genre',
+        'watch-tag',
+        'watch-related-card',
+        'watchSource',
+        'watchRelatedSection',
+    ):
+        assert needle in JS, needle
+
+    history_src = JS.split('function buildHistoryCard(', 1)[1].split('function renderHistory()', 1)[0]
+    assert 'openWatch(item.url, {video: item' in history_src
+
+    for needle in (
+        '.watch-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+        '.watch-top #watchBack{margin-right:auto}',
+        '.watch-player-panel{',
+        '.watch-player-wrap{background:#000;display:flex;justify-content:center}',
+        '#watchVideo{',
+        '.watch-source-row{',
+        '.watch-source-row select{width:auto;min-width:150px}',
+        '.watch-info{',
+        '.watch-title{',
+        '.watch-meta{',
+        '.watch-tags:empty{display:none}',
+        '.watch-desc{',
+        '.watch-related{',
+        '.watch-related-card .video-title{min-height:auto;cursor:pointer}',
+    ):
+        assert needle in CSS, needle

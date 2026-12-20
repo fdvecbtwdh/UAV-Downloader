@@ -38,7 +38,8 @@
 ## 本分支的改动
 
 - **新的桌面界面（默认启用）**：用内嵌 HTML/CSS/JS 的 pywebview 单页替换原来的 CustomTkinter 界面，分浏览、下载、库存、历史、设置五个标签页；旧 Tk 界面仍可用（`uav-browser --ui tk`）。
-- **视频模式 / 低流量模式**：浏览页默认大封面卡片，点封面或标题打开原站播放页，勾选后底部浮出批量操作条；顶栏「低流量模式」可切回原来的紧凑界面（偏好 `ui_mode`，持久化保存）。
+- **视频模式 / 低流量模式**：浏览页默认大封面卡片，点封面或标题在应用内打开看片页（见下），勾选后底部浮出批量操作条；顶栏「低流量模式」可切回原来的紧凑界面（偏好 `ui_mode`，持久化保存）。
+- **站内看片页**：点浏览卡片或历史记录的「观看」不再跳转系统浏览器，而是在应用内打开仿 hanime1.me 风格的详情页：内嵌播放器（Hanime1 多清晰度 MP4 可拖动、切换清晰度；JableTV、MissAV、SupJav、Huangguo 的 HLS 经同源媒体中转由内置 hls.js 播放，支持拖动进度）、标题、播放量/点赞/上传者/日期/时长、分类与标签、简介以及可点击的相关推荐；提供「返回」「预览 ↗」（在源站打开）和「下载」。媒体中转只代理本次解析出的播放与分片地址（带上站点所需的 Referer/Origin/CDN 鉴权头），HLS 播放列表会改写成同源随机令牌路径；配套后端为 `src/uav_downloader/web/watch.py`，内置 hls.js 1.7.4（Apache-2.0，见 `THIRD_PARTY_NOTICES.md`）。
 - **库存**：扫描下载目录里的视频，用队列与本地索引补全标题、站点、分辨率，自动补齐缺失封面，可「播放」或「打开文件夹」。
 - **历史**：记录你在浏览页打开过的视频（标题、站点、封面、观看时间），按最近观看排序，可搜索、重新观看、直接下载或清空；保存在 `%APPDATA%\UAV Downloader\watch_history.json`（最多 300 条，按网址去重）。
 - **全部重试**：一键重排未完成、失败、暂停、取消，以及「已下载但带字幕失败」的条目。
@@ -71,7 +72,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）。
+- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）。
 - `tests/` 下其余文件为上游原有测试。
 
 ## Stars 与项目活动

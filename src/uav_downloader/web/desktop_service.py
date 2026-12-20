@@ -62,6 +62,7 @@ from uav_downloader.ui.preview import open_video_preview
 from uav_downloader.web import clash as clash_module
 from uav_downloader.web import history as history_module
 from uav_downloader.web import library as library_module
+from uav_downloader.web import watch as watch_module
 
 
 _LANGUAGE_CODES = {code for code, _name in LANGUAGES}
@@ -283,6 +284,7 @@ class DesktopService:
         self._thumb_order: collections.deque = collections.deque()
         self._clash_lock = threading.Lock()
         self._clash_job = None
+        self._watch = watch_module.WatchService()
 
         try:
             from uav_downloader.sites.base import set_resolution_pref, speed_limiter
@@ -430,6 +432,24 @@ class DesktopService:
         except Exception as exc:
             raise ValueError('Could not open the preview') from exc
         return {'opened': bool(opened)}
+
+    # ── In-app watch page ───────────────────────────────────────────
+    def watch_info(self, url) -> dict:
+        if not isinstance(url, str):
+            raise ValueError('Unsupported watch URL')
+        result = self._watch.watch_info(url)
+        cover = result.get('cover') or ''
+        if isinstance(cover, str) and cover:
+            self._allow_thumbnail(cover)
+        for item in result.get('related') or []:
+            if isinstance(item, dict):
+                thumbnail = item.get('thumbnail') or ''
+                if isinstance(thumbnail, str) and thumbnail:
+                    self._allow_thumbnail(thumbnail)
+        return result
+
+    def media_get(self, sid, token, range_header=''):
+        return self._watch.media_get(sid, token, range_header)
 
     # ── Library ─────────────────────────────────────────────────────
     def library(self) -> dict:

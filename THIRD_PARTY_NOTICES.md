@@ -1,5 +1,18 @@
 # Third-party notices
 
+## Bundled hls.js (1.7.4)
+
+The desktop web UI embeds a minified copy of
+[hls.js](https://github.com/video-dev/hls.js) 1.7.4 as
+`src/uav_downloader/web/hls_js.py` so the in-app watch page can play HLS
+streams without loading code from a CDN.
+
+Copyright (c) 2017 Dailymotion (http://www.dailymotion.com)
+
+Licensed under the Apache License, Version 2.0. The full license text is
+included in [`third_party_licenses/hls.js-1.7.4-NOTICE.txt`](./third_party_licenses/hls.js-1.7.4-NOTICE.txt)
+and the repository [`LICENSE`](./LICENSE).
+
 ## Bundled Windows FFmpeg (v3.5.1 and later builds)
 
 The Windows release build supplies an independently built FFmpeg 7.1 executable

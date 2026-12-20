@@ -135,6 +135,31 @@ HTML = r'''<!doctype html>
 <p id="histEmpty" class="empty-hint" data-i18n="historyEmpty" hidden>No watch history yet.</p>
 <div id="histGrid" class="video-grid" role="region" aria-label="Watch history" data-i18n-aria-label="historyLabel"></div>
 </section>
+<section id="viewWatch" class="view watch-view" hidden>
+<div class="watch-top">
+<button type="button" id="watchBack" data-i18n="watchBack">← Back</button>
+<button type="button" id="watchOpenSource" data-i18n="previewOpen">Preview ↗</button>
+<button type="button" id="watchDownload" class="primary" data-i18n="download">Download</button>
+</div>
+<p id="watchStatus" class="status-line" role="status" aria-live="polite"></p>
+<div class="watch-player-panel">
+<div class="watch-player-wrap"><video id="watchVideo" controls playsinline preload="metadata"></video></div>
+<div class="watch-source-row">
+<label for="watchSource" data-i18n="watchSourceLabel">Source</label>
+<select id="watchSource"></select>
+</div>
+</div>
+<div class="watch-info">
+<h1 id="watchTitle" class="watch-title"></h1>
+<p id="watchMeta" class="watch-meta"></p>
+<div id="watchTags" class="chips watch-tags"></div>
+<p id="watchDesc" class="watch-desc"></p>
+</div>
+<section class="watch-related" id="watchRelatedSection">
+<h2 class="panel-title" data-i18n="watchRelated">Related videos</h2>
+<div id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"></div>
+</section>
+</section>
 <section id="viewSettings" class="view" role="tabpanel" aria-labelledby="tabSettings" hidden>
 <div class="panel settings-panel">
 <h2 class="panel-title" data-i18n="generalHeading">General</h2>
@@ -494,6 +519,22 @@ html:not([data-ui-mode="lite"]) .card-select,html:not([data-ui-mode="lite"]) .ca
 html:not([data-ui-mode="lite"]) .lib-card .card-actions{display:flex}
 html:not([data-ui-mode="lite"]) .selection-bar{display:none}
 html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(720px,calc(100vw - 32px));border-radius:18px;z-index:15;box-shadow:var(--shadow);border-color:var(--accent)}
+.watch-view{display:flex;flex-direction:column;gap:14px}
+.watch-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.watch-top #watchBack{margin-right:auto}
+.watch-player-panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.watch-player-wrap{background:#000;display:flex;justify-content:center}
+#watchVideo{display:block;width:100%;max-height:70vh;aspect-ratio:16/9;background:#000}
+.watch-source-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap}
+.watch-source-row label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.watch-source-row select{width:auto;min-width:150px}
+.watch-info{display:flex;flex-direction:column;gap:10px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
+.watch-title{margin:0;font-size:1.35rem;line-height:1.35;overflow-wrap:anywhere}
+.watch-meta{margin:0;font-size:.9rem;color:var(--muted);overflow-wrap:anywhere}
+.watch-tags:empty{display:none}
+.watch-desc{margin:0;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.watch-related{display:flex;flex-direction:column;gap:12px}
+.watch-related-card .video-title{min-height:auto;cursor:pointer}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
   .header-inner{padding:10px 14px;gap:10px}
@@ -506,6 +547,7 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   .selected-count{flex:1 1 100%}
   .video-grid{gap:12px}
   .dl-row{gap:10px;padding:10px}
+  .watch-title{font-size:1.1rem}
 }
 '''
 
@@ -591,7 +633,11 @@ const I18N = {
     "historyLabel": "Watch history", "historySearchPlaceholder": "Search history…", "historyClear": "Clear history",
     "historyEmpty": "No watch history yet.", "historyLoading": "Loading history…", "historyCount": "{n} item(s)",
     "historyShowing": "Showing {shown} of {total}", "historyNoMatch": "No history items match the search.",
-    "historyClearConfirm": "Clear the whole watch history?"
+    "historyClearConfirm": "Clear the whole watch history?",
+    "watchBack": "← Back", "watchSourceLabel": "Source", "watchRelated": "Related videos",
+    "watchNoSource": "No playable source found.", "watchViews": "{n} views", "watchLikes": "{n} likes",
+    "watchUploader": "Uploader: {name}", "watchDate": "Released: {date}", "watchDuration": "Duration: {duration}",
+    "hlsLoadFailed": "Could not load the video player."
   },
   "zh": {
     "tabBrowse": "浏览", "tabDownloads": "下载", "tabLibrary": "库存", "tabHistory": "历史", "tabSettings": "设置", "tabsLabel": "分区",
@@ -672,7 +718,11 @@ const I18N = {
     "historyLabel": "观看历史", "historySearchPlaceholder": "搜索历史…", "historyClear": "清空历史",
     "historyEmpty": "还没有观看记录。", "historyLoading": "正在读取历史…", "historyCount": "{n} 条记录",
     "historyShowing": "显示 {shown} / 共 {total}", "historyNoMatch": "没有符合条件的记录。",
-    "historyClearConfirm": "清空全部观看历史？"
+    "historyClearConfirm": "清空全部观看历史？",
+    "watchBack": "← 返回", "watchSourceLabel": "清晰度", "watchRelated": "相关视频",
+    "watchNoSource": "没有可用的播放源。", "watchViews": "{n} 次观看", "watchLikes": "{n} 个赞",
+    "watchUploader": "上传者：{name}", "watchDate": "上架：{date}", "watchDuration": "时长：{duration}",
+    "hlsLoadFailed": "无法加载视频播放器。"
   }
 };
 
@@ -780,7 +830,13 @@ const state = {
   clashAutoTimer: null,
   clashSortKey: null,
   clashSortDir: 1,
-  uiModeBusy: false
+  uiModeBusy: false,
+  watch: null,
+  watchBusy: false,
+  watchSeq: 0,
+  watchHls: null,
+  watchHlsPromise: null,
+  watchCoverUrl: null
 };
 
 function normalizeLang(lang) { return lang === "zh" || lang === "zh-Hans" ? "zh" : "en"; }
@@ -1614,8 +1670,7 @@ function buildVideoCard(video, site, gen) {
     if (previewBtn.disabled) return;
     previewBtn.disabled = true;
     try {
-      await api("/api/open_url", {url: video.url});
-      recordHistory(video, site);
+      await openWatch(video.url, {video, site});
     } catch (error) {
       if (!error.auth) setBrowseStatus({raw: error.message});
     } finally {
@@ -2330,7 +2385,7 @@ function buildHistoryCard(item) {
     if (watchBtn.disabled) return;
     watchBtn.disabled = true;
     try {
-      await api("/api/open_url", {url: item.url});
+      await openWatch(item.url, {video: item, site: item.site || ""});
     } catch (error) {
       if (!error.auth) setHistStatus({raw: error.message});
     } finally {
@@ -2963,9 +3018,257 @@ function setupDesktopBridge() {
   if (state.libraryLoaded) renderLibrary();
 }
 
+function showWatchView() {
+  for (const name of ["viewBrowse", "viewDownloads", "viewLibrary", "viewHistory", "viewSettings"]) {
+    const view = $(name);
+    if (view) view.hidden = true;
+  }
+  const watchView = $("viewWatch");
+  if (watchView) watchView.hidden = false;
+  for (const btn of document.querySelectorAll(".tab-btn")) {
+    btn.classList.remove("active");
+    btn.setAttribute("aria-selected", "false");
+    btn.tabIndex = -1;
+  }
+  if (state.tab === "downloads") clearPollTimer();
+}
+
+function stopWatchPlayback() {
+  if (state.watchHls) {
+    try { state.watchHls.destroy(); } catch (_error) {}
+    state.watchHls = null;
+  }
+  const video = $("watchVideo");
+  if (video) {
+    try { video.pause(); } catch (_error) {}
+    video.removeAttribute("src");
+    video.removeAttribute("poster");
+    try { video.load(); } catch (_error) {}
+  }
+  if (state.watchCoverUrl) {
+    URL.revokeObjectURL(state.watchCoverUrl);
+    state.watchCoverUrl = null;
+  }
+}
+
+async function loadHls() {
+  if (window.Hls) return window.Hls;
+  if (state.watchHlsPromise) return state.watchHlsPromise;
+  state.watchHlsPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/hls.js";
+    script.async = true;
+    script.addEventListener("load", () => {
+      if (window.Hls) { resolve(window.Hls); return; }
+      state.watchHlsPromise = null;
+      reject(new Error(t("hlsLoadFailed")));
+    }, {once: true});
+    script.addEventListener("error", () => {
+      state.watchHlsPromise = null;
+      reject(new Error(t("hlsLoadFailed")));
+    }, {once: true});
+    document.head.append(script);
+  });
+  return state.watchHlsPromise;
+}
+
+function renderWatch(data) {
+  const item = data && typeof data === "object" ? data : {};
+  setText($("watchTitle"), String(item.title || item.url || ""));
+  const metaParts = [];
+  if (item.site) metaParts.push(String(item.site));
+  if (item.date) metaParts.push(t("watchDate", {date: item.date}));
+  if (item.duration) metaParts.push(t("watchDuration", {duration: item.duration}));
+  if (item.views) metaParts.push(t("watchViews", {n: item.views}));
+  if (item.likes) metaParts.push(t("watchLikes", {n: item.likes}));
+  if (item.uploader) metaParts.push(t("watchUploader", {name: item.uploader}));
+  setText($("watchMeta"), metaParts.join(" · "));
+
+  const tagFrag = document.createDocumentFragment();
+  const genres = Array.isArray(item.genres) ? item.genres : [];
+  for (const genre of genres) {
+    if (typeof genre !== "string" || !genre) continue;
+    tagFrag.append(el("span", "chip watch-genre", genre));
+  }
+  const tags = Array.isArray(item.tags) ? item.tags : [];
+  for (const tag of tags) {
+    if (typeof tag !== "string" || !tag) continue;
+    tagFrag.append(el("span", "chip watch-tag", tag));
+  }
+  $("watchTags").replaceChildren(tagFrag);
+
+  const description = typeof item.description === "string" ? item.description : "";
+  setText($("watchDesc"), description);
+  $("watchDesc").hidden = !description;
+
+  const sources = Array.isArray(item.sources) ? item.sources : [];
+  const sourceFrag = document.createDocumentFragment();
+  for (let i = 0; i < sources.length; i++) {
+    const source = sources[i] || {};
+    const option = el("option", "", source.label || t("watchSourceLabel"));
+    option.value = String(i);
+    sourceFrag.append(option);
+  }
+  const sourceSelect = $("watchSource");
+  sourceSelect.replaceChildren(sourceFrag);
+  sourceSelect.value = "0";
+  renderWatchRelated(item);
+}
+
+function renderWatchRelated(data) {
+  const frag = document.createDocumentFragment();
+  const list = Array.isArray(data && data.related) ? data.related : [];
+  for (const item of list) {
+    if (!item || typeof item.url !== "string" || !item.url) continue;
+    const card = el("article", "video-card watch-related-card");
+    const thumb = buildThumbBox("video-thumb");
+    if (item.duration) thumb.box.append(el("span", "duration", String(item.duration)));
+    const title = el("h3", "video-title", String(item.title || item.url));
+    const open = () => {
+      openWatch(item.url, {
+        video: {url: item.url, title: item.title || "", thumbnail: item.thumbnail || "", duration: item.duration || ""},
+        site: data.site || ""
+      });
+    };
+    thumb.box.addEventListener("click", open);
+    title.addEventListener("click", open);
+    card.append(thumb.box, title);
+    if (typeof item.thumbnail === "string" && item.thumbnail) {
+      state.thumbInfo.set(thumb.img, {url: item.thumbnail, site: data.site || "", gen: state.generation});
+      if (state.thumbObserver) state.thumbObserver.observe(thumb.img);
+      else enqueueThumb(item.thumbnail, data.site || "", thumb.img, state.generation, 1);
+    } else {
+      markThumbFailed(thumb.img);
+    }
+    frag.append(card);
+  }
+  const hasRelated = frag.childNodes.length > 0;
+  $("watchRelatedSection").hidden = !hasRelated;
+  $("watchRelated").replaceChildren(frag);
+}
+
+async function playWatchSource(index) {
+  const watch = state.watch;
+  const sources = watch && Array.isArray(watch.sources) ? watch.sources : [];
+  let i = Number(index);
+  if (!Number.isFinite(i) || i < 0 || i >= sources.length) i = 0;
+  const source = sources[i];
+  if (!source || typeof source.url !== "string" || !source.url) {
+    renderStatus($("watchStatus"), {key: "watchNoSource"});
+    return;
+  }
+  const seq = state.watchSeq;
+  if (state.watchHls) {
+    try { state.watchHls.destroy(); } catch (_error) {}
+    state.watchHls = null;
+  }
+  const video = $("watchVideo");
+  const sourceSelect = $("watchSource");
+  if (sourceSelect && sourceSelect.value !== String(i)) sourceSelect.value = String(i);
+  if (source.kind !== "hls") {
+    video.src = source.url;
+    return;
+  }
+  try {
+    await loadHls();
+    if (seq !== state.watchSeq) return;
+    if (window.Hls && typeof window.Hls.isSupported === "function" && window.Hls.isSupported()) {
+      const Hls = window.Hls;
+      const hls = new Hls({enableWorker: false});
+      state.watchHls = hls;
+      hls.on(Hls.Events.ERROR, (_event, info) => {
+        if (seq !== state.watchSeq) return;
+        if (info && info.fatal) renderStatus($("watchStatus"), {raw: "HLS: " + String(info.details || info.type || "error")});
+      });
+      hls.loadSource(source.url);
+      hls.attachMedia(video);
+    } else if (typeof video.canPlayType === "function" && video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = source.url;
+    } else {
+      renderStatus($("watchStatus"), {key: "watchNoSource"});
+    }
+  } catch (error) {
+    if (seq !== state.watchSeq || (error && error.auth)) return;
+    renderStatus($("watchStatus"), {raw: error && error.message ? error.message : t("hlsLoadFailed")});
+  }
+}
+
+async function openWatch(url, meta) {
+  if (typeof url !== "string" || !url) return;
+  const seq = ++state.watchSeq;
+  state.watchBusy = true;
+  showWatchView();
+  stopWatchPlayback();
+  renderStatus($("watchStatus"), {key: "loading"});
+  state.watch = null;
+  setText($("watchTitle"), "");
+  setText($("watchMeta"), "");
+  $("watchTags").replaceChildren();
+  setText($("watchDesc"), "");
+  $("watchDesc").hidden = true;
+  $("watchSource").replaceChildren();
+  $("watchRelated").replaceChildren();
+  $("watchRelatedSection").hidden = true;
+  $("watchOpenSource").disabled = true;
+  $("watchDownload").disabled = true;
+  try {
+    const data = await api("/api/watch/info", {url});
+    if (seq !== state.watchSeq) return;
+    state.watch = data;
+    renderWatch(data);
+    if (typeof data.cover === "string" && data.cover) {
+      try {
+        const response = await fetch("/api/thumb", {
+          method: "POST", cache: "no-store", credentials: "omit",
+          headers: {"Authorization": "Bearer " + state.token, "Content-Type": "application/json"},
+          body: JSON.stringify({url: data.cover, site: data.site || ""})
+        });
+        if (response.status === 401) {
+          authFailure();
+          return;
+        } else if (response.ok && seq === state.watchSeq) {
+          const blob = await response.blob();
+          if (seq === state.watchSeq && blob && blob.size) {
+            if (state.watchCoverUrl) URL.revokeObjectURL(state.watchCoverUrl);
+            state.watchCoverUrl = URL.createObjectURL(blob);
+            $("watchVideo").poster = state.watchCoverUrl;
+          }
+        }
+      } catch (_error) {
+        // The cover is optional; keep the player usable if it fails.
+      }
+    }
+    if (seq !== state.watchSeq) return;
+    $("watchOpenSource").disabled = false;
+    $("watchDownload").disabled = false;
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    if (!sources.length) {
+      renderStatus($("watchStatus"), {key: "watchNoSource"});
+    } else {
+      renderStatus($("watchStatus"), null);
+      await playWatchSource(0);
+    }
+    if (seq !== state.watchSeq) return;
+    const video = (meta && meta.video) || {url: data.url || url, title: data.title || "", thumbnail: data.cover || "", duration: data.duration || ""};
+    const site = (meta && typeof meta.site === "string" && meta.site) || data.site || "";
+    recordHistory(video, site);
+  } catch (error) {
+    if (seq !== state.watchSeq || error.auth) return;
+    renderStatus($("watchStatus"), {raw: error.message});
+  } finally {
+    state.watchBusy = false;
+  }
+}
+
 function switchTab(name) {
   if (name !== "browse" && name !== "downloads" && name !== "library" && name !== "history" && name !== "settings") name = "browse";
   state.tab = name;
+  if (!$("viewWatch").hidden) {
+    state.watchSeq++;
+    stopWatchPlayback();
+    $("viewWatch").hidden = true;
+    state.watch = null;
+  }
   if (name !== "downloads") clearPollTimer();
   for (const btn of document.querySelectorAll(".tab-btn")) {
     const on = btn.dataset.tab === name;
@@ -3047,6 +3350,28 @@ function bindEvents() {
     }, 120);
   });
   $("histClear").addEventListener("click", handleHistoryClear);
+  $("watchBack").addEventListener("click", () => { switchTab(state.tab); });
+  $("watchOpenSource").addEventListener("click", async () => {
+    if (!state.watch || !state.watch.url) return;
+    try {
+      await api("/api/open_url", {url: state.watch.url});
+    } catch (error) {
+      if (!error.auth) renderStatus($("watchStatus"), {raw: error.message});
+    }
+  });
+  $("watchDownload").addEventListener("click", async () => {
+    if (!state.watch || !state.watch.url) return;
+    try {
+      const data = await api("/api/downloads/add", {urls: [state.watch.url]});
+      if (data.message) renderStatus($("watchStatus"), {raw: data.message});
+      useSnapshot(data);
+    } catch (error) {
+      if (!error.auth) renderStatus($("watchStatus"), {raw: error.message});
+    }
+  });
+  $("watchSource").addEventListener("change", () => {
+    playWatchSource(Number($("watchSource").value) || 0);
+  });
   $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
   $("prefResolution").addEventListener("change", () => savePref("resolution", $("prefResolution").value));
   $("saveWorkers").addEventListener("click", saveWorkersPref);

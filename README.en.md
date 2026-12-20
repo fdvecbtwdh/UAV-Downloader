@@ -38,7 +38,8 @@ This page only describes the fork's changes; `docs/` and `MANUAL.th.md` keep the
 ## What this fork changes
 
 - **New desktop UI (default)**: replaces the CustomTkinter GUI with an embedded HTML/CSS/JS single page hosted in pywebview, with five tabs: Browse, Downloads, Library, History and Settings. The old Tk UI is still available with `uav-browser --ui tk`.
-- **Video mode / low-traffic mode**: Browse defaults to large cover cards; clicking a cover or title opens the source page, and selecting items reveals a floating batch bar. The "Low-traffic mode" toggle in the header switches back to the compact layout (`ui_mode` pref, persisted).
+- **Video mode / low-traffic mode**: Browse defaults to large cover cards; clicking a cover or title opens the in-app watch page (see below), and selecting items reveals a floating batch bar. The "Low-traffic mode" toggle in the header switches back to the compact layout (`ui_mode` pref, persisted).
+- **In-app watch page**: the Watch button on Browse cards and History entries no longer sends you to the system browser; it opens a hanime1.me-style detail page inside the app: embedded player (Hanime1 multi-quality MP4 with quality selection and seeking; JableTV, MissAV, SupJav and Huangguo HLS played through a same-origin media relay using bundled hls.js, with seeking), title, views/likes/uploader/date/duration, genres and tags, description and clickable related videos, plus Back, Preview ↗ (open on the source site) and Download actions. The media relay only proxies the playback and segment URLs resolved for the current page (with the site's Referer/Origin/CDN auth headers) and rewrites HLS playlists to same-origin random-token paths; backend in `src/uav_downloader/web/watch.py`, bundled hls.js 1.7.4 (Apache-2.0, see `THIRD_PARTY_NOTICES.md`).
 - **Library**: scans videos in the download folder, fills title/site/resolution from the queue and a local index, fetches missing covers, and lets you play a video or open its folder.
 - **History**: records the videos you open from Browse (title, site, cover, watch time), newest first; search, re-open, download directly, or clear it. Stored in `%APPDATA%\UAV Downloader\watch_history.json` (up to 300 entries, de-duplicated by URL).
 - **Retry all**: requeues unfinished, failed, paused and cancelled rows plus finished rows that carry a subtitle error.
@@ -71,7 +72,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_library.py` (library), `tests/test_history.py` (watch history), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
+- Added tests: `tests/test_web_desktop_{app,server,ui}.py` (new UI), `tests/test_watch.py` (watch page and media relay), `tests/test_library.py` (library), `tests/test_history.py` (watch history), `tests/test_clash.py` (Clash), `tests/test_config_prefs_cache.py` (prefs cache).
 - The rest of `tests/` are upstream's existing tests.
 
 ## Stars and activity

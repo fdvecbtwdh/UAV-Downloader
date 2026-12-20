@@ -723,6 +723,7 @@ def test_static_assets_and_security_headers(service_factory, server_factory,
     assert body == b'<!doctype html>DESKTOP_HTML'
     assert headers['Content-Type'].startswith('text/html')
     assert 'img-src \'self\' blob:' in headers['Content-Security-Policy']
+    assert 'media-src \'self\' blob:' in headers['Content-Security-Policy']
     assert headers['Content-Security-Policy'].startswith("default-src 'none'")
     assert headers['X-Content-Type-Options'] == 'nosniff'
     assert headers['Cache-Control'] == 'no-store'
@@ -1226,6 +1227,7 @@ def test_thumbnail_route_allowlist_jpeg_and_not_found(service_factory,
     assert headers['Content-Length'] == str(len(body))
     assert headers['X-Content-Type-Options'] == 'nosniff'
     assert "img-src 'self' blob:" in headers['Content-Security-Policy']
+    assert "media-src 'self' blob:" in headers['Content-Security-Policy']
     assert body[:2] == b'\xff\xd8'
     with Image.open(io.BytesIO(body)) as image:
         assert image.format == 'JPEG'

@@ -5,21 +5,26 @@ import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler
 import json
+import re
 import sys
 from urllib.parse import urlsplit
 
 from uav_downloader.core.storage import StorageWriteError
 
 from .desktop_ui import HTML, CSS, JS
+from .hls_js import HLS_JS
 from .server import BoundedServer, validate_token
+from .watch import MediaNotFound, WatchError
 
 MAX_BODY = 1024 * 1024
+_MEDIA_PATH_RE = re.compile(
+    r'^/media/([A-Za-z0-9_-]{8,48})/([A-Za-z0-9_-]{8,64})$')
 
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; img-src 'self' blob:; font-src 'self'; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-    "object-src 'none'"
+    "connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
+    "font-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'; object-src 'none'"
 )
 _PREF_KEYS = frozenset({
     'dest', 'resolution', 'max_workers', 'concurrency', 'lang',
@@ -57,6 +62,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
         '/api/speedtest': (set(), set(), 0, lambda data: service.speedtest()),
         '/api/open_url': ({'url'}, {'url'}, 0,
                           lambda data: service.open_url(data['url'])),
+        '/api/watch/info': ({'url'}, {'url'}, 0,
+                            lambda data: service.watch_info(data['url'])),
         '/api/categories': ({'site'}, {'site'}, 0,
                             lambda data: service.categories(data['site'])),
         '/api/page': ({'site', 'base', 'page'}, {'site', 'base', 'page'}, 0,
@@ -194,6 +201,49 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                 return False
             return True
 
+        def _send_media(self, result):
+            try:
+                self.send_response(result.status)
+                for name, value in result.headers.items():
+                    self.send_header(str(name), str(value))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.end_headers()
+                for chunk in result.chunks:
+                    if chunk:
+                        self.wfile.write(chunk)
+                try:
+                    self.wfile.flush()
+                except Exception:
+                    pass
+            except (ConnectionError, TimeoutError, OSError):
+                pass  # The player closed the connection mid-stream.
+            finally:
+                result.close()
+
+        def _handle_media(self):
+            match = _MEDIA_PATH_RE.fullmatch(self.path)
+            if not match:
+                self._send(404, {'error': 'Not found'})
+                return
+            ranges = self.headers.get_all('Range', [])
+            range_header = ranges[0] if len(ranges) == 1 else ''
+            if (range_header and (
+                    len(range_header) > 64 or '\r' in range_header
+                    or '\n' in range_header)):
+                range_header = ''
+            try:
+                result = service.media_get(
+                    match.group(1), match.group(2), range_header)
+            except MediaNotFound:
+                self._send(404, {'error': 'Not found'})
+                return
+            except Exception:
+                self._send(502, {'error': 'Media unavailable'})
+                return
+            self._send_media(result)
+
         def do_GET(self):
             if not self._guard():
                 return
@@ -204,6 +254,11 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
             }
             if self.path in static:
                 self._send(200, *static[self.path])
+            elif self.path == '/hls.js':
+                self._send(200, HLS_JS, 'text/javascript; charset=utf-8')
+            elif (self.path.startswith('/media/')
+                  and not self.path.startswith('/media/../')):
+                self._handle_media()
             elif self.path.startswith('/api/'):
                 if not self._auth():
                     return
@@ -279,6 +334,9 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None):
                     'error': 'Storage failed; queue halted. Check disk health before resuming.'})
             except (ValueError, TypeError, UnicodeError, RecursionError):
                 self._send(400, {'error': 'Invalid request or unsupported value'})
+            except WatchError as exc:
+                self._send(503, {
+                    'error': str(exc)[:300] or 'Watch page unavailable'})
             except (ConnectionError, TimeoutError):
                 pass  # Client disconnected mid-request (window closing).
             except OSError:

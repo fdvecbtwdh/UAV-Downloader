@@ -127,8 +127,38 @@ jobs:
           Pop-Location
           Copy-Item -LiteralPath "$env:UAV_FFMPEG_BUNDLE\UAV_FFmpeg_7.1_Corresponding_Source.tar.xz" -Destination dist
 
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.13.0 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
+          $makensis = Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"
+          if (!(Test-Path -LiteralPath $makensis)) {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { $makensis = $cmd.Source } else { throw "makensis.exe not found" }
+          }
+          $makerVersion = (& $makensis /VERSION | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "makensis /VERSION failed" }
+          if ($makerVersion -notmatch '^v?3\.13(\.0)?$') {
+            throw "Unexpected NSIS version: $makerVersion"
+          }
+          $version = (python -c "from uav_downloader import metadata; print(metadata.VERSION)").Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Could not read metadata.VERSION"
+          }
+          $dist = (Resolve-Path "dist").Path
+          & $makensis "/DPRODUCT_VERSION=$version" "/DSOURCE_DIR=$dist" "/DOUTPUT_FILE=$dist\UAV_Browser_Setup.exe" "packaging\windows\UAV_Browser.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed" }
+          if (!(Test-Path -LiteralPath "dist\UAV_Browser_Setup.exe")) {
+            throw "Missing dist\UAV_Browser_Setup.exe"
+          }
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
           $assetNames = @(
             "UAV_Browser.exe",
+            "UAV_Browser_Setup.exe",
             "UAV_FFmpeg_7.1_Corresponding_Source.tar.xz"
           )
           $checksums = foreach ($name in $assetNames) {
@@ -146,7 +176,8 @@ jobs:
         run: |
           $expected = "4.0.0.0"
           $files = @(
-            "dist\UAV_Browser.exe"
+            "dist\UAV_Browser.exe",
+            "dist\UAV_Browser_Setup.exe"
           )
           foreach ($file in $files) {
             if (!(Test-Path -LiteralPath $file)) { throw "Missing $file" }
@@ -165,6 +196,7 @@ jobs:
         with:
           subject-path: |
             dist/UAV_Browser.exe
+            dist/UAV_Browser_Setup.exe
             dist/UAV_FFmpeg_7.1_Corresponding_Source.tar.xz
             dist/UAV_SHA256SUMS.txt
 
@@ -174,6 +206,7 @@ jobs:
           name: uav-windows-${{ github.sha }}
           path: |
             dist/UAV_Browser.exe
+            dist/UAV_Browser_Setup.exe
             dist/UAV_FFmpeg_7.1_Corresponding_Source.tar.xz
             dist/UAV_SHA256SUMS.txt
           if-no-files-found: error
@@ -211,6 +244,7 @@ jobs:
             echo "## Assets"
             echo
             echo "- \`UAV_Browser.exe\` - UAV Downloader (portable single-file Windows build: HTML desktop UI with Browse, Watch, Watcher and fast download engine)"
+            echo "- \`UAV_Browser_Setup.exe\` - UAV Downloader NSIS installer (per-user install under %LOCALAPPDATA%\\Programs with Start Menu/Desktop shortcuts and an uninstaller; installs the same UAV_Browser.exe)"
             echo "- \`UAV_FFmpeg_7.1_Corresponding_Source.tar.xz\` - corresponding source for the bundled FFmpeg build"
             echo
             echo "## SHA-256 checksums"
@@ -223,6 +257,7 @@ jobs:
           } > release-notes.md
           ASSETS=(
             dist/UAV_Browser.exe
+            dist/UAV_Browser_Setup.exe
             dist/UAV_FFmpeg_7.1_Corresponding_Source.tar.xz
             dist/UAV_SHA256SUMS.txt
           )

@@ -132,7 +132,7 @@ def test_all_readme_languages_are_complete_and_cross_linked():
         for target in cross_links[language]:
             assert target in text, (language, target)
         assert all(token in text for token in (
-            'UAV Downloader', 'UAV_Browser.exe', 'Watcher',
+            'UAV Downloader', 'UAV_Browser.exe', 'UAV_Browser_Setup.exe', 'Watcher',
             'pywebview', 'uav-browser',
             '--ui tk', 'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
             '.ja.srt', '.en.srt', '.zh-TW.srt', 'Apache-2.0',

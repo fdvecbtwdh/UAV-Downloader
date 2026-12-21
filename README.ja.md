@@ -13,7 +13,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">UAV Downloader（Watcher 同梱）をダウンロード</a></strong>
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser_Setup.exe">インストーラー版（NSIS セットアップ）をダウンロード</a></strong>
+  ·
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">単一ファイル版（Watcher 同梱）をダウンロード</a></strong>
   ·
   <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest">最新リリースを見る</a>
 </p>
@@ -37,7 +39,8 @@
 - **ビデオモード / 低トラフィックモード**：閲覧ページは既定で大きなカバーカードを並べ、カバーやタイトルをクリックするとアプリ内の視聴ページを開きます（下記）。項目を選ぶと下部に一括操作バーが表示されます。ヘッダーの「低トラフィックモード」で従来のコンパクトな画面に切り替えられます（`ui_mode` 設定として保存）。
 - **アプリ内視聴ページ**：閲覧カードや履歴の「再生」ボタンはシステムのブラウザーを開かず、アプリ内で hanime1.me 風の詳細ページを開きます。埋め込み ArtPlayer 5.4.0 プレイヤー（MIT。Hanime1 は画質メニュー付きの複数画質 MP4、JableTV・MissAV・SupJav・Huangguo の HLS は同一オリジンのメディアリレー経由で内蔵 hls.js により再生。再生速度、PiP/Web 全画面/全画面、シークに対応）、タイトル、再生数・いいね・投稿者・日付・長さ、クリックでサイト内検索するジャンルとタグ、展開できる説明、関連動画を表示し、「戻る」「プレビュー ↗」（元サイトで開く）「ダウンロード」（元サイトのダウンロードリンクではなくアプリ内ダウンロード）を用意します。メディアリレーは現在のページで解決した再生・セグメント URL のみをプロキシし（サイトに必要な Referer/Origin/CDN 認証ヘッダーを付与）、HLS プレイリストを同一オリジンのランダムトークンパスに書き換えます。バックエンドは `src/uav_downloader/web/watch.py`、内蔵 ArtPlayer 5.4.0（MIT）と hls.js 1.7.4（Apache-2.0、`THIRD_PARTY_NOTICES.md` 参照）。
 - **閲覧ページのホーム探索とサイト別フィルター**：サイトを切り替えるとまずそのサイトのホームフィードを表示します（Hanime1・JableTV・MissAV は横スクロール可能なホーム行と「もっと見る」ボタン、Huangguo/SupJav はカテゴリ一覧にフォールバック）。さらに元サイトのフィルターを再現します：Hanime1 のタイプ、検索可能な複数選択タグ、並び順、公開日、長さ。JableTV のホット時間とグループ別タグ。MissAV の検索カテゴリと並び順。既存の検索ボックス、カテゴリ、ページ送りもそのまま使えます。
-- **Watcher をデスクトップアプリに統合**：従来別アプリだった `UAV_Watcher.exe` は単独配布せず、定期追跡機能を HTML UI の「Watcher」タブに移しました。5 サイト/カテゴリの選択、既定およびサイト別の保存先/基準日、MissAV のバージョン優先、自動字幕、黄果コレクション、スキャンスケジュール（時間間隔または毎日の時刻）、監視の開始/停止、今すぐチェック、リアルタイムの状態/進捗/ログに対応します。設定は従来の Watcher 状態ディレクトリ（書き込み可能な `.uav-watcher` または `%APPDATA%\UAV Downloader\watch` の `config.json` / `seen.json`）をそのまま使うため、既存のカテゴリ選択と履歴を引き継ぎます。解像度・ファイル名モード・ワーカー数・速度制限・認識品質・プロキシ・テーマ・言語は閲覧ページと共有し、設定タブで指定します。終了時は監視スレッドを安全に停止します。旧 Tk 版の `uav-watcher` コマンドはソース/互換用に残りますが、リリースは単一の `UAV_Browser.exe` のみです。
+- **Watcher をデスクトップアプリに統合**：従来別アプリだった `UAV_Watcher.exe` は単独配布せず、定期追跡機能を HTML UI の「Watcher」タブに移しました。5 サイト/カテゴリの選択、既定およびサイト別の保存先/基準日、MissAV のバージョン優先、自動字幕、黄果コレクション、スキャンスケジュール（時間間隔または毎日の時刻）、監視の開始/停止、今すぐチェック、リアルタイムの状態/進捗/ログに対応します。設定は従来の Watcher 状態ディレクトリ（書き込み可能な `.uav-watcher` または `%APPDATA%\UAV Downloader\watch` の `config.json` / `seen.json`）をそのまま使うため、既存のカテゴリ選択と履歴を引き継ぎます。解像度・ファイル名モード・ワーカー数・速度制限・認識品質・プロキシ・テーマ・言語は閲覧ページと共有し、設定タブで指定します。終了時は監視スレッドを安全に停止します。旧 Tk 版の `uav-watcher` コマンドはソース/互換用に残りますが、リリースに独立した `UAV_Watcher.exe` は含まれなくなりました。デスクトップアプリは常に `UAV_Browser.exe`（単一ファイル版または NSIS インストーラー版）です。
+- **Windows インストーラー版**：各リリースでは単一ファイル版 `UAV_Browser.exe` に加えて NSIS インストーラー `UAV_Browser_Setup.exe` も生成します。現在のユーザーの `%LOCALAPPDATA%\Programs\UAV Downloader` にインストールし（管理者権限不要、フォルダーは書き込み可能なので内蔵の自動更新で exe をそのまま置き換え可能）、スタートメニューのショートカット、任意のデスクトップショートカットを作成し、「アプリと機能」にアンインストーラーを登録します。インストールされるのは同じ `UAV_Browser.exe` で、設定とキューは `%APPDATA%\UAV Downloader` に保存されます。スタートメニューのショートカットまたは完了画面から起動した場合、既定の相対ダウンロードフォルダー `download` はユーザーの「ダウンロード」フォルダー下に作成されます（設定で変更可能）。Watcher の状態はアプリ隣の `.uav-watcher` に保存され、アンインストールしても個人設定・ダウンロード・Watcher の状態は保持されます。単一ファイル版もそのまま実行できるので、どちらかを選んでください。
 - **自動アップデート**：起動後にこのリポジトリの [GitHub Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases) をバックグラウンドで確認し、最新ビルド（タグは `auto-<N>`、実行番号はパッケージされた exe に埋め込み）があるとページ上部にバナーを表示します。設定 → 更新から手動で確認することもできます。「今すぐ更新」を押すと最新の `UAV_Browser.exe` をダウンロードし（リリースの `UAV_SHA256SUMS.txt` があれば SHA-256 を検証）、現在のプログラムを置き換えて自動的に再起動します。インストールはパッケージ版 `UAV_Browser.exe` でのみ動作し、ソースから実行した場合は新しいビルドの存在を表示するだけです。
 - **スマホアクセスと PWA**：設定 → スマホ / リモートアクセスから、LAN/Tailscale 向けの 2 つ目の待ち受けポート（既定 8787）を有効にできます。すべての API はペアリング用ベアラートークンを必要とし、リモート待ち受けはクロスオリジンを拒否、ローカルウィンドウは従来どおりループバック限定の Host 許可リストを維持します。設定画面にはトークン付きのペアリングリンクが表示されます。スマホのブラウザーで開くと、閲覧・視聴・ダウンロード・ライブラリ・履歴・Watcher・設定の同じ UI を使えます（解析・メディアリレー・ダウンロード・字幕・定期追跡は引き続き PC 上で実行され、PC の電源が切れていると使えません）。PWA manifest、Service Worker、アイコン、スマホ向けレスポンシブ/タッチレイアウト（2 列カバー、横スクロールのタブバー、大きめのタッチ操作、セーフエリア対応）を追加し、キューのダウンロード書き出しとスマホブラウザーからの URL ファイル読み込みに対応します。リモート再生は同一オリジンの HLS リレーを使い、iOS ではネイティブ HLS にフォールバックします。
 - **ライブラリ**：ダウンロードフォルダー内の動画を走査し、キューとローカル索引からタイトル・サイト・解像度を補完して、不足しているカバーを自動取得します。「再生」や「フォルダーを開く」ができます。
@@ -81,7 +84,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 追加したテスト：`tests/test_web_desktop_{app,server,ui}.py`（新 UI）、`tests/test_watch.py`（視聴ページとメディアリレー）、`tests/test_web_watcher.py`（HTML Watcher バックエンド）、`tests/test_library.py`（ライブラリ）、`tests/test_history.py`（視聴履歴）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（設定キャッシュ）、`tests/test_web_update.py`（自動アップデート）、`tests/test_web_remote.py`（スマホアクセスと PWA）。
+- 追加したテスト：`tests/test_web_desktop_{app,server,ui}.py`（新 UI）、`tests/test_watch.py`（視聴ページとメディアリレー）、`tests/test_web_watcher.py`（HTML Watcher バックエンド）、`tests/test_library.py`（ライブラリ）、`tests/test_history.py`（視聴履歴）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（設定キャッシュ）、`tests/test_web_update.py`（自動アップデート）、`tests/test_web_remote.py`（スマホアクセスと PWA）、`tests/test_windows_installer.py`（NSIS インストーラーとリリース資産）。
 - `tests/` のその他のファイルは上流の既存テストです。
 
 ## Stars とアクティビティ

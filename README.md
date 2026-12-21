@@ -13,7 +13,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">下载 UAV Downloader（含 Watcher）</a></strong>
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser_Setup.exe">下载安装版（NSIS 安装向导）</a></strong>
+  ·
+  <strong><a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest/download/UAV_Browser.exe">下载单文件便携版（含 Watcher）</a></strong>
   ·
   <a href="https://github.com/fdvecbtwdh/UAV-Downloader/releases/latest">查看最新版本</a>
 </p>
@@ -37,7 +39,8 @@
 - **视频模式 / 低流量模式**：浏览页默认大封面卡片，点封面或标题在应用内打开看片页（见下），勾选后底部浮出批量操作条；顶栏「低流量模式」可切回原来的紧凑界面（偏好 `ui_mode`，持久化保存）。
 - **站内看片页**：点浏览卡片或历史记录的「观看」不再跳转系统浏览器，而是在应用内打开仿 hanime1.me 风格的详情页：内嵌 ArtPlayer 5.4.0 播放器（MIT；Hanime1 多清晰度 MP4 可在画质菜单切换，JableTV、MissAV、SupJav、Huangguo 的 HLS 经同源媒体中转由内置 hls.js 播放，均支持倍速、画中画/网页全屏/全屏与拖动进度）、标题、播放量/点赞/上传者/日期/时长、可点击搜索的类型与标签、可展开简介以及相关推荐；提供「返回」「预览 ↗」（在源站打开）和「下载」（原站的下载链接已替换为应用内下载按钮）。媒体中转只代理本次解析出的播放与分片地址（带上站点所需的 Referer/Origin/CDN 鉴权头），HLS 播放列表会改写成同源随机令牌路径；配套后端为 `src/uav_downloader/web/watch.py`，内置 ArtPlayer 5.4.0（MIT）与 hls.js 1.7.4（Apache-2.0，见 `THIRD_PARTY_NOTICES.md`）。
 - **浏览页首页探索与站点筛选**：切换站点时先展示站点首页的探索内容（Hanime1、JableTV、MissAV 的首页推荐行，可横向滚动并「查看全部」；Huangguo/SupJav 回退到分类列表），并按照原站提供筛选：Hanime1 的类型、可搜索多选标签、排序方式、发布日期与时长；JableTV 的热门时间与分组标签；MissAV 的搜索分类与排序；同时保留搜索框、分类与分页。
-- **Watcher 合并进桌面程序**：原来单独的 `UAV_Watcher.exe` 不再作为独立软件发布，定时追踪功能迁入浏览器界面的「追踪」标签页：选择五个站点/分类、默认与站点单独的保存目录/基准日期、MissAV 版本偏好、自动字幕、黄果合集、扫描计划（间隔小时或每日定时）、开始/停止监控、立即检查、实时状态/进度与日志；继续使用原来的 Watcher 状态目录（可写的 `.uav-watcher` 或 `%APPDATA%\UAV Downloader\watch` 中的 `config.json` / `seen.json`），已配置的分类和记录会自动继承；清晰度/文件名/线程/限速/识别质量/代理/主题/语言与浏览页共用设置页；程序退出时会安全停止监控线程。旧 Tk 版 `uav-watcher` 命令保留供源码/兼容使用，但发布包只提供单个 `UAV_Browser.exe`。
+- **Watcher 合并进桌面程序**：原来单独的 `UAV_Watcher.exe` 不再作为独立软件发布，定时追踪功能迁入浏览器界面的「追踪」标签页：选择五个站点/分类、默认与站点单独的保存目录/基准日期、MissAV 版本偏好、自动字幕、黄果合集、扫描计划（间隔小时或每日定时）、开始/停止监控、立即检查、实时状态/进度与日志；继续使用原来的 Watcher 状态目录（可写的 `.uav-watcher` 或 `%APPDATA%\UAV Downloader\watch` 中的 `config.json` / `seen.json`），已配置的分类和记录会自动继承；清晰度/文件名/线程/限速/识别质量/代理/主题/语言与浏览页共用设置页；程序退出时会安全停止监控线程。旧 Tk 版 `uav-watcher` 命令保留供源码/兼容使用，但发布包不再包含独立的 `UAV_Watcher.exe`；桌面程序始终是 `UAV_Browser.exe`（以单文件便携版或 NSIS 安装版提供）。
+- **Windows 安装版**：每次发布除单文件便携版 `UAV_Browser.exe` 外，还会生成 NSIS 安装程序 `UAV_Browser_Setup.exe`。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\UAV Downloader`（无需管理员权限，目录可写，内置自动更新可原位替换程序），创建开始菜单快捷方式、可选桌面快捷方式，并在「应用和功能」中注册卸载程序；安装的仍是同一个 `UAV_Browser.exe`，设置与队列继续保存在 `%APPDATA%\UAV Downloader`。从开始菜单或安装完成页启动时，默认的相对下载目录 `download` 位于当前用户的「下载」文件夹下（可在设置中修改）；Watcher 状态仍保存在程序目录的 `.uav-watcher`，卸载时保留个人设置、下载与 Watcher 状态。便携版可直接运行，两者二选一即可。
 - **自动更新**：启动后在后台检查本仓库 [GitHub Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases) 的最新构建（发布标签 `auto-<N>`，打包时会把构建号写入程序）；有新版本时页面顶部弹出提示，也可在「设置 → 更新」手动检查。点击「立即更新」会下载最新 `UAV_Browser.exe`（发布中带有 `UAV_SHA256SUMS.txt` 时先校验 SHA-256）、替换当前程序并自动重启。仅在打包版 `UAV_Browser.exe` 中可安装，源码运行只会提示有新版本。
 - **手机访问与 PWA**：设置 → 手机 / 远程访问 可启用第二个局域网/Tailscale 监听端口（默认 8787），全部 API 都要求配对访问令牌，远端监听同样拒绝跨源请求，本地窗口监听仍只接受回环 Host；设置页显示带令牌的配对链接与令牌。手机浏览器打开链接即可使用同一套浏览、看片、下载、库存、历史、Watcher 与设置界面（解析、媒体中转、下载、字幕与定时追踪仍由电脑执行，电脑关机后不可用）。界面新增 PWA manifest、Service Worker、图标与手机响应式/触摸布局（两列封面、可横向滚动的标签栏、更大的触控按钮与安全区适配），支持导出队列下载与在手机浏览器选择 URL 文件导入，远程控制台播放使用同源 HLS 中转并在 iOS 上回退原生 HLS。
 - **库存**：扫描下载目录里的视频，用队列与本地索引补全标题、站点、分辨率，自动补齐缺失封面，可「播放」或「打开文件夹」。
@@ -81,7 +84,7 @@ pip install -e ".[dev,web]"
 python -m pytest -q --timeout=30
 ```
 
-- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_web_watcher.py`（HTML Watcher 后端）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）、`tests/test_web_update.py`（自动更新）、`tests/test_web_remote.py`（手机访问与 PWA）。
+- 新增测试：`tests/test_web_desktop_{app,server,ui}.py`（新界面）、`tests/test_watch.py`（站内看片页与媒体中转）、`tests/test_web_watcher.py`（HTML Watcher 后端）、`tests/test_library.py`（库存）、`tests/test_history.py`（观看历史）、`tests/test_clash.py`（Clash）、`tests/test_config_prefs_cache.py`（偏好缓存）、`tests/test_web_update.py`（自动更新）、`tests/test_web_remote.py`（手机访问与 PWA）、`tests/test_windows_installer.py`（NSIS 安装包与发布资产）。
 - `tests/` 下其余文件为上游原有测试。
 
 ## Stars 与项目活动

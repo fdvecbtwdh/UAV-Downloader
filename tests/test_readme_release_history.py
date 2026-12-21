@@ -24,7 +24,10 @@ BADGES = ('github/v/release/fdvecbtwdh/UAV-Downloader',
           'github/downloads/fdvecbtwdh/UAV-Downloader/total',
           'github/stars/fdvecbtwdh/UAV-Downloader',
           'github/license/fdvecbtwdh/UAV-Downloader')
-DOWNLOADS = ('releases/latest/download/UAV_Browser.exe',)
+DOWNLOADS = (
+    'releases/latest/download/UAV_Browser.exe',
+    'releases/latest/download/UAV_Browser_Setup.exe',
+)
 
 
 def read(filename):

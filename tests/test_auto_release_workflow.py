@@ -9,6 +9,7 @@ WORKFLOW = ROOT / '.github' / 'workflows' / 'windows-build.yml'
 
 RELEASE_ASSETS = (
     'UAV_Browser.exe',
+    'UAV_Browser_Setup.exe',
     'UAV_FFmpeg_7.1_Corresponding_Source.tar.xz',
     'UAV_SHA256SUMS.txt',
 )

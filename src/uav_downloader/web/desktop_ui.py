@@ -4725,6 +4725,7 @@ async function playWatchSource(index) {
     playsInline: true,
     fullscreen: true,
     fullscreenWeb: true,
+    autoOrientation: true,
     miniProgressBar: true,
     hotkey: true,
     autoSize: false,

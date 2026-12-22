@@ -136,7 +136,9 @@ def test_manager_enable_persist_port_change_and_disable(
         f'http://192.168.1.20:8787/#t={token}',
     ]
     saved = json.loads(cfg.read_text(encoding='utf-8'))
-    assert saved == {'enabled': True, 'port': 8787, 'token': token}
+    assert saved == {
+        'enabled': True, 'port': 8787, 'public_url': '', 'token': token,
+    }
 
     state = manager.configure({'port': 9000})
     assert state['running'] is True and state['port'] == 9000
@@ -156,6 +158,61 @@ def test_manager_enable_persist_port_change_and_disable(
     # Re-enabling keeps the paired token.
     state = manager.configure({'enabled': True})
     assert state['running'] is True and state['token'] == token
+
+
+def test_manager_public_url_validation_and_links(tmp_path, isolated_ips):
+    factory = _FakeFactory()
+    cfg = tmp_path / 'remote.json'
+    manager = RemoteAccessManager(
+        object(), config_path=cfg, server_factory=factory)
+    for bad in (
+            123, 'http://uav.1914.fun', 'https://uav.1914.fun/path',
+            'https://uav.1914.fun/?q=1', 'https://uav.1914.fun/#frag',
+            'https://user:pass@uav.1914.fun', 'https://uav 1914.fun',
+            'https:///missing-host', 'https://uav.1914.fun:70000'):
+        with pytest.raises(ValueError):
+            manager.configure({'public_url': bad})
+    assert manager.state()['public_url'] == ''
+    assert not cfg.exists()
+
+    state = manager.configure({
+        'enabled': True, 'public_url': ' https://UAV.1914.FUN:443/ ',
+    })
+    assert state['public_url'] == 'https://uav.1914.fun'
+    token = state['token']
+    assert state['links'] == [
+        f'http://100.64.0.8:8787/#t={token}',
+        f'http://192.168.1.20:8787/#t={token}',
+    ]
+    saved = json.loads(cfg.read_text(encoding='utf-8'))
+    assert saved['public_url'] == 'https://uav.1914.fun'
+
+    state = manager.configure({'public_url': 'https://uav.1914.fun:8443'})
+    assert state['public_url'] == 'https://uav.1914.fun:8443'
+    state = manager.configure({'public_url': ''})
+    assert state['public_url'] == ''
+    assert json.loads(cfg.read_text(encoding='utf-8'))['public_url'] == ''
+
+
+def test_manager_rotate_token_restarts_listener_and_persists(
+        tmp_path, isolated_ips):
+    factory = _FakeFactory()
+    cfg = tmp_path / 'remote.json'
+    manager = RemoteAccessManager(
+        object(), config_path=cfg, server_factory=factory)
+    state = manager.configure({'enabled': True})
+    old_token = state['token']
+    assert len(factory.calls) == 1
+    with pytest.raises(ValueError):
+        manager.configure({'rotate_token': 1})
+    state = manager.configure({'rotate_token': True})
+    assert state['token'] != old_token
+    assert state['running'] is True
+    assert len(factory.calls) == 2
+    assert factory.calls[-1]['token'] == state['token']
+    assert factory.servers[0].shutdown_calls == 1
+    assert f'#t={state["token"]}' in state['links'][0]
+    assert json.loads(cfg.read_text(encoding='utf-8'))['token'] == state['token']
 
 
 def test_manager_start_if_enabled_restores_saved_listener(
@@ -233,6 +290,10 @@ class _RemoteOnlyService:
             if isinstance(port, bool) or not isinstance(port, int) \
                     or not 1024 <= port <= 65535:
                 raise ValueError('Invalid port')
+        if 'public_url' in patch and not isinstance(patch['public_url'], str):
+            raise ValueError('Invalid public_url')
+        if 'rotate_token' in patch and not isinstance(patch['rotate_token'], bool):
+            raise ValueError('Invalid rotate_token')
         self.calls.append(patch)
         state = self.remote_state()
         state.update({
@@ -295,6 +356,16 @@ def test_remote_routes_contract_and_security(remote_server):
     assert _post(base, '/api/remote/config', {'extra': 1})[0] == 400
     assert _post(base, '/api/remote/config', {})[0] == 400
     assert _post(base, '/api/remote/config', {'port': True})[0] == 400
+    status, _body = _post(
+        base, '/api/remote/config', {'public_url': 'https://uav.1914.fun'})
+    assert status == 200
+    assert service.calls[-1] == {'public_url': 'https://uav.1914.fun'}
+    status, _body = _post(base, '/api/remote/config', {'rotate_token': True})
+    assert status == 200 and service.calls[-1] == {'rotate_token': True}
+    assert _post(
+        base, '/api/remote/config', {'rotate_token': 'yes'})[0] == 400
+    assert _post(
+        base, '/api/remote/config', {'public_url': 5})[0] == 400
 
 
 def test_pwa_assets_and_manifest_contract(remote_server):
@@ -477,6 +548,53 @@ def test_remote_server_factory_uses_exclusive_binding(monkeypatch):
     assert captured['host'] == '0.0.0.0' and captured['port'] == 8787
     assert captured['allowed_hosts'] == {'*'}
     assert captured['exclusive_address'] is True
+
+
+def test_auth_failure_rate_limit_is_per_client_ip_and_returns_retry_after(
+        remote_server):
+    port, _service = remote_server
+    body = json.dumps({}).encode('utf-8')
+
+    def _post_token(token, cf_ip):
+        conn = HTTPConnection('127.0.0.1', port, timeout=4)
+        try:
+            conn.putrequest('POST', '/api/remote/state', skip_host=True)
+            conn.putheader('Host', 'uav.1914.fun')
+            if cf_ip:
+                conn.putheader('CF-Connecting-IP', cf_ip)
+            conn.putheader('Authorization', 'Bearer ' + token)
+            conn.putheader('Content-Type', 'application/json')
+            conn.putheader('Content-Length', str(len(body)))
+            conn.endheaders(body)
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            conn.close()
+
+    for _ in range(desktop_server.AUTH_FAILURE_LIMIT):
+        status, _headers, _payload = _post_token('wrong-token', '203.0.113.9')
+        assert status == 401
+    status, headers, payload = _post_token('wrong-token', '203.0.113.9')
+    assert status == 429
+    assert int(headers['Retry-After']) >= 1
+    assert json.loads(payload.decode('utf-8'))['error'] == 'Too many failed attempts'
+    # Even the valid token is blocked for that client while throttled.
+    assert _post_token(TOKEN, '203.0.113.9')[0] == 429
+    # Another public client is unaffected.
+    status, _headers, _payload = _post_token(TOKEN, '203.0.113.10')
+    assert status == 200
+
+
+def test_security_headers_cover_https_hsts_and_permissions(remote_server):
+    port, _service = remote_server
+    _status, headers, _body = _raw_get(
+        port, '/manifest.webmanifest', 'uav.1914.fun')
+    assert headers['Strict-Transport-Security'] == 'max-age=31536000'
+    assert 'camera=()' in headers['Permissions-Policy']
+    assert 'microphone=()' in headers['Permissions-Policy']
+    assert headers['Referrer-Policy'] == 'no-referrer'
+    assert headers['X-Content-Type-Options'] == 'nosniff'
+    assert headers['Cache-Control'] == 'no-store'
 
 
 def test_wildcard_listener_origin_gate_rejects_cross_origin_and_accepts_match(

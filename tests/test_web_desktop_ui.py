@@ -1032,12 +1032,16 @@ def test_phone_remote_access_and_pwa_wired():
         ('remoteRefresh', 'Refresh', '刷新'),
         ('remoteStopped', 'Remote access is off.', '远程访问已关闭。'),
         ('remoteTokenLabel', 'Access token:', '访问令牌：'),
+        ('remotePublicUrlLabel', 'Public HTTPS address (optional)',
+         '公网 HTTPS 地址（可选）'),
+        ('remoteRotate', 'Regenerate token', '重新生成令牌'),
     ):
         assert tables['en'].get(key) == en_value, key
         assert tables['zh'].get(key) == zh_value, key
     for key in (
             'remoteHint', 'remoteRunning', 'remoteBindFailed', 'remoteNoAddress',
-            'remoteInvalidPort', 'remotePwaHint'):
+            'remoteInvalidPort', 'remotePwaHint', 'remotePublicUrlHint',
+            'remoteInvalidPublicUrl', 'remoteRotateConfirm'):
         assert tables['en'].get(key) and tables['zh'].get(key), key
     assert '{port}' in tables['en']['remoteRunning']
     assert '{port}' in tables['zh']['remoteBindFailed']
@@ -1055,10 +1059,12 @@ def test_phone_remote_access_and_pwa_wired():
     # Remote-access settings panel.
     for marker in (
         'id="remoteEnabled"', 'id="remotePort"', 'id="remoteSave"',
-        'id="remoteRefresh"', 'id="remoteStatus"', 'id="remoteLinks"',
-        'id="remoteEmpty"', 'id="remoteTokenRow"', 'id="remoteToken"',
+        'id="remoteRefresh"', 'id="remoteRotate"', 'id="remoteStatus"',
+        'id="remoteLinks"', 'id="remoteEmpty"', 'id="remoteTokenRow"',
+        'id="remoteToken"', 'id="remotePublicUrl"',
         'data-i18n="remoteHeading"', 'data-i18n="remoteEnabledLabel"',
-        'data-i18n="remotePwaHint"',
+        'data-i18n="remotePwaHint"', 'data-i18n="remotePublicUrlLabel"',
+        'data-i18n="remoteRotate"',
     ):
         assert marker in HTML, marker
 
@@ -1068,21 +1074,29 @@ def test_phone_remote_access_and_pwa_wired():
         'remoteLoaded: false',
         'api("/api/remote/state", {})',
         'const enabled = Boolean($("remoteEnabled").checked);',
-        'api("/api/remote/config", {enabled, port})',
+        'const publicUrl = String($("remotePublicUrl").value || "").trim();',
+        'api("/api/remote/config", {enabled, port, public_url: publicUrl})',
+        'api("/api/remote/config", {rotate_token: true})',
         'function renderRemoteState()',
         'function applyRemoteState(data)',
         'async function loadRemoteState()',
         'async function saveRemoteConfig()',
+        'async function rotateRemoteToken()',
         'if (!state.remote) return;',
         'saveBtn.disabled = !loaded || Boolean(state.remoteBusy);',
         'enabledNode.disabled = !loaded || Boolean(state.remoteBusy);',
         'portNode.disabled = !loaded || Boolean(state.remoteBusy);',
+        'publicNode.disabled = !loaded || Boolean(state.remoteBusy);',
+        'rotateBtn.disabled = !loaded || Boolean(state.remoteBusy);',
         'remoteNotice: ""',
         'if (!state.remoteBusy) enabledNode.checked = Boolean(data && data.enabled);',
         'state.remoteNotice = t("remoteInvalidPort");',
+        'state.remoteNotice = t("remoteInvalidPublicUrl");',
         'const showToken = Boolean(token) && Boolean(data && (data.enabled || data.running));',
+        'links.push(data.public_url + "/#t=" + token);',
         'if (window.location.protocol === "https:" && token)',
-        'links.push(window.location.origin + "/#t=" + token);',
+        'const here = window.location.origin + "/#t=" + token;',
+        'if (!links.includes(here)) links.push(here);',
         'data.save_error === "save_failed"',
         't("remoteSaveFailed")',
         't("remoteRunning", {port})',
@@ -1092,6 +1106,7 @@ def test_phone_remote_access_and_pwa_wired():
         'el("code", "remote-link", link)',
         '$("remoteSave").addEventListener("click"',
         '$("remoteRefresh").addEventListener("click"',
+        '$("remoteRotate").addEventListener("click"',
         '$("remoteEnabled").addEventListener("change"',
         'if (name === "settings" && state.token && !state.authStopped) loadRemoteState();',
         'renderRemoteState();',

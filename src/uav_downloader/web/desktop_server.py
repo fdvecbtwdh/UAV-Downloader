@@ -4,9 +4,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler
+import ipaddress
 import json
 import re
 import sys
+import threading
+import time
 from urllib.parse import urlsplit
 
 from uav_downloader.core.storage import StorageWriteError
@@ -24,6 +27,10 @@ from .server import BoundedServer, validate_token
 from .watch import MediaNotFound, WatchError
 
 MAX_BODY = 1024 * 1024
+AUTH_FAILURE_LIMIT = 12
+AUTH_FAILURE_WINDOW = 300.0
+AUTH_BLOCK_SECONDS = 120.0
+_AUTH_FAILURE_KEYS_MAX = 2048
 _MEDIA_PATH_RE = re.compile(
     r'^/media/([A-Za-z0-9_-]{8,48})/([A-Za-z0-9_-]{8,64})$')
 
@@ -49,6 +56,8 @@ _PREF_KEYS = frozenset({
 def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                 exclusive_address=False):
     digest = hashlib.sha256(validate_token(token).encode()).digest()
+    auth_failures = {}
+    auth_lock = threading.Lock()
 
     def _page_call(data):
         page = data['page']
@@ -76,8 +85,9 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                                 lambda data: service.update_install()),
         '/api/remote/state': (set(), set(), 0,
                               lambda data: service.remote_state()),
-        '/api/remote/config': ({'enabled', 'port'}, set(), 1,
-                               lambda data: service.remote_config(data)),
+        '/api/remote/config': (
+            {'enabled', 'port', 'public_url', 'rotate_token'}, set(), 1,
+            lambda data: service.remote_config(data)),
         '/api/speedtest': (set(), set(), 0, lambda data: service.speedtest()),
         '/api/open_url': ({'url'}, {'url'}, 0,
                           lambda data: service.open_url(data['url'])),
@@ -188,7 +198,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
         def log_message(self, *_args):
             pass  # Never log Authorization, attacker-controlled paths or tokens.
 
-        def _send(self, status, payload, kind='application/json; charset=utf-8'):
+        def _send(self, status, payload, kind='application/json; charset=utf-8',
+                  headers=None):
             if isinstance(payload, (dict, list)):
                 payload = json.dumps(payload, ensure_ascii=True).encode()
             elif isinstance(payload, str):
@@ -205,7 +216,13 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Referrer-Policy', 'no-referrer')
                 self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Strict-Transport-Security', 'max-age=31536000')
+                self.send_header(
+                    'Permissions-Policy',
+                    'camera=(), microphone=(), geolocation=(), payment=()')
                 self.send_header('Content-Security-Policy', _CSP)
+                for name, value in (headers or {}).items():
+                    self.send_header(str(name), str(value))
                 self.end_headers()
                 self.wfile.write(payload)
             except (ConnectionError, TimeoutError):
@@ -246,15 +263,66 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                     return False
             return True
 
+        def _client_key(self):
+            peer = ''
+            try:
+                peer = str(self.client_address[0])
+            except Exception:
+                pass
+            # Cloudflare Tunnel connects from loopback and sets this header at
+            # the edge. Only trust it for loopback peers so a LAN client cannot
+            # spoof its way around the per-client failure budget.
+            if peer in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+                values = self.headers.get_all('CF-Connecting-IP', [])
+                if len(values) == 1:
+                    candidate = values[0].strip()
+                    try:
+                        ipaddress.ip_address(candidate)
+                    except ValueError:
+                        pass
+                    else:
+                        return 'cf:' + candidate
+            return peer or 'unknown'
+
         def _auth(self):
+            key = self._client_key()
+            now = time.monotonic()
+            with auth_lock:
+                record = auth_failures.get(key)
+                blocked_until = record.get('blocked_until', 0.0) if record else 0.0
+                if blocked_until > now:
+                    retry_after = str(max(1, int(blocked_until - now + 0.999)))
+                    self._send(
+                        429, {'error': 'Too many failed attempts'},
+                        headers={'Retry-After': retry_after})
+                    return False
             values = self.headers.get_all('Authorization', [])
             value = values[0] if len(values) == 1 else ''
             supplied = value[7:] if value.startswith('Bearer ') else ''
-            if not hmac.compare_digest(
+            if hmac.compare_digest(
                     hashlib.sha256(supplied.encode()).digest(), digest):
-                self._send(401, {'error': 'Authentication required'})
-                return False
-            return True
+                with auth_lock:
+                    auth_failures.pop(key, None)
+                return True
+            with auth_lock:
+                record = auth_failures.get(key)
+                if record is None or now - record['start'] > AUTH_FAILURE_WINDOW:
+                    record = {'start': now, 'count': 0, 'blocked_until': 0.0}
+                record['count'] += 1
+                if record['count'] >= AUTH_FAILURE_LIMIT:
+                    record['blocked_until'] = now + AUTH_BLOCK_SECONDS
+                    record['count'] = 0
+                    record['start'] = now
+                auth_failures[key] = record
+                if len(auth_failures) > _AUTH_FAILURE_KEYS_MAX:
+                    cutoff = now - AUTH_FAILURE_WINDOW
+                    for stale in [
+                            name for name, item in auth_failures.items()
+                            if item.get('blocked_until', 0.0) <= now
+                            and item.get('start', 0.0) < cutoff]:
+                        auth_failures.pop(stale, None)
+            self._send(401, {'error': 'Authentication required'})
+            return False
 
         def _send_media(self, result):
             try:
@@ -264,6 +332,10 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Strict-Transport-Security', 'max-age=31536000')
+                self.send_header(
+                    'Permissions-Policy',
+                    'camera=(), microphone=(), geolocation=(), payment=()')
                 self.end_headers()
                 for chunk in result.chunks:
                     if chunk:

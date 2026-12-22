@@ -15,6 +15,7 @@ import re
 import secrets
 import socket
 import threading
+from urllib.parse import urlsplit
 
 from uav_downloader.core.paths import product_data_dir
 
@@ -25,7 +26,40 @@ MIN_REMOTE_PORT = 1024
 MAX_REMOTE_PORT = 65535
 
 _TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{32,256}$')
+_HOST_RE = re.compile(
+    r'^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*'
+    r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
 _PORT_PROBE_TIMEOUT = 0.25
+
+
+def _normalize_public_url(value) -> str:
+    """Return a canonical ``https://host[:port]`` origin, or '' when unset."""
+    if value is None:
+        return ''
+    if not isinstance(value, str):
+        raise ValueError('public_url must be a string')
+    text = value.strip()
+    if not text:
+        return ''
+    if len(text) > 300 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in text):
+        raise ValueError('public_url is invalid')
+    try:
+        parsed = urlsplit(text)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError('public_url is invalid') from exc
+    if (parsed.scheme.lower() != 'https' or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
+        raise ValueError('public_url must be an https origin')
+    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        raise ValueError('public_url must not contain a path, query or fragment')
+    host = parsed.hostname.lower()
+    if not _HOST_RE.fullmatch(host):
+        raise ValueError('public_url host is invalid')
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError('public_url port is invalid')
+    netloc = host if port in (None, 443) else f'{host}:{port}'
+    return f'https://{netloc}'
 
 
 def new_paired_token() -> str:
@@ -106,6 +140,7 @@ class RemoteAccessManager:
         self._save_error = ''
         self._enabled = False
         self._port = DEFAULT_REMOTE_PORT
+        self._public_url = ''
         self._token = new_paired_token()
         self._load()
 
@@ -128,6 +163,10 @@ class RemoteAccessManager:
         token = _valid_token(raw.get('token'))
         if token:
             self._token = token
+        try:
+            self._public_url = _normalize_public_url(raw.get('public_url'))
+        except ValueError:
+            self._public_url = ''
 
     def _save(self) -> bool:
         try:
@@ -138,6 +177,7 @@ class RemoteAccessManager:
             payload = {
                 'enabled': bool(self._enabled),
                 'port': int(self._port),
+                'public_url': self._public_url,
                 'token': self._token,
             }
             with open(tmp, 'w', encoding='utf-8') as handle:
@@ -208,6 +248,7 @@ class RemoteAccessManager:
                 'running': running,
                 'host': self._host,
                 'port': int(self._port),
+                'public_url': self._public_url,
                 'token': self._token,
                 'addresses': addresses,
                 'links': links,
@@ -220,10 +261,12 @@ class RemoteAccessManager:
             raise ValueError('Remote access settings must be an object')
         if not patch:
             raise ValueError('At least one field is required')
-        if not set(patch) <= {'enabled', 'port'}:
+        if not set(patch) <= {'enabled', 'port', 'public_url', 'rotate_token'}:
             raise ValueError('Unknown remote access setting')
         new_enabled = None
         new_port = None
+        new_public_url = None
+        rotate_token = False
         if 'enabled' in patch:
             value = patch['enabled']
             if not isinstance(value, bool):
@@ -236,16 +279,27 @@ class RemoteAccessManager:
             if not MIN_REMOTE_PORT <= value <= MAX_REMOTE_PORT:
                 raise ValueError('port is out of range')
             new_port = value
+        if 'public_url' in patch:
+            new_public_url = _normalize_public_url(patch['public_url'])
+        if 'rotate_token' in patch:
+            value = patch['rotate_token']
+            if not isinstance(value, bool):
+                raise ValueError('rotate_token must be a boolean')
+            rotate_token = value
         with self._lock:
             old_port = self._port
             if new_port is not None:
                 self._port = new_port
             if new_enabled is not None:
                 self._enabled = new_enabled
+            if new_public_url is not None:
+                self._public_url = new_public_url
+            if rotate_token:
+                self._token = new_paired_token()
             if not self._enabled:
                 self._stop()
                 self._error = ''
-            elif self._server is None or self._port != old_port:
+            elif self._server is None or self._port != old_port or rotate_token:
                 self._stop()
                 self._start()
             saved = self._save()

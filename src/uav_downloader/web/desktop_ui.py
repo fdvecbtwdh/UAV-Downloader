@@ -454,7 +454,7 @@ HTML = r'''<!doctype html>
 </div>
 <div class="panel settings-panel remote-panel">
 <h2 class="panel-title" data-i18n="remoteHeading">Phone / remote access</h2>
-<p class="hint" data-i18n="remoteHint">Open this app on your phone over the local network or Tailscale. Keep the access token private; use Tailscale/HTTPS or a trusted network instead of exposing the port to the internet.</p>
+<p class="hint" data-i18n="remoteHint">Open this app on your phone over the local network, Tailscale, or an HTTPS tunnel such as Cloudflare Tunnel. Keep the access token private and never forward the raw HTTP port directly to the public internet.</p>
 <div class="field">
 <label class="check-line" for="remoteEnabled"><input id="remoteEnabled" type="checkbox"><span data-i18n="remoteEnabledLabel">Enable phone/remote access</span></label>
 </div>
@@ -463,7 +463,13 @@ HTML = r'''<!doctype html>
 <input id="remotePort" type="number" min="1024" max="65535" step="1" value="8787">
 <button type="button" id="remoteSave" class="primary" data-i18n="save">Save</button>
 <button type="button" id="remoteRefresh" data-i18n="remoteRefresh">Refresh</button>
+<button type="button" id="remoteRotate" data-i18n="remoteRotate">Regenerate token</button>
 </div>
+<div class="inline-row remote-public-row">
+<label class="field-label" for="remotePublicUrl" data-i18n="remotePublicUrlLabel">Public HTTPS address (optional)</label>
+<input id="remotePublicUrl" type="url" placeholder="uav.example.com" autocomplete="off" spellcheck="false">
+</div>
+<p class="hint" data-i18n="remotePublicUrlHint">For Cloudflare Tunnel or an HTTPS reverse proxy, enter the public https origin; it is saved and shown as a pairing link. The tunnel must forward to this port.</p>
 <p id="remoteStatus" class="update-status" role="status" aria-live="polite"></p>
 <div id="remoteLinks" class="remote-links"></div>
 <p id="remoteEmpty" class="hint" data-i18n="remoteNoAddress" hidden>No LAN address detected. Connect this computer to Wi-Fi / Ethernet or Tailscale.</p>
@@ -759,6 +765,9 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .remote-token{font:12px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
 .remote-port-row{align-items:center}
 .remote-port-row input[type="number"]{width:110px}
+.remote-public-row{align-items:center;margin-top:8px}
+.remote-public-row input[type="url"]{flex:1 1 260px;min-width:200px}
+.inline-row input[type="url"]{flex:1 1 240px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
   .header-inner{padding:10px 14px;gap:10px}
@@ -962,7 +971,12 @@ const I18N = {
     "remoteNoAddress": "No LAN address detected. Connect this computer to Wi-Fi / Ethernet or Tailscale.",
     "remoteTokenLabel": "Access token:",
     "remoteInvalidPort": "Port must be 1024–65535.",
-    "remotePwaHint": "To install it like an app (PWA), open the link over HTTPS such as Tailscale Serve, then use your browser's Add to Home Screen.",
+    "remotePwaHint": "To install it like an app (PWA), open an HTTPS link such as Tailscale Serve or Cloudflare Tunnel, then use your browser's Add to Home Screen.",
+    "remotePublicUrlLabel": "Public HTTPS address (optional)",
+    "remotePublicUrlHint": "For Cloudflare Tunnel or an HTTPS reverse proxy, enter the public https origin; it is saved and shown as a pairing link. The tunnel must forward to this port.",
+    "remoteInvalidPublicUrl": "Enter an https:// address without a path, query or fragment.",
+    "remoteRotate": "Regenerate token",
+    "remoteRotateConfirm": "Regenerate the access token? Every paired phone or browser will need the new link.",
     "importFileTooLarge": "File is too large (max 512 KB).",
     "remoteSaveFailed": "Remote access settings could not be saved to disk."
   },
@@ -1091,7 +1105,7 @@ const I18N = {
     "updateUnsupported": "自动更新需要在打包版程序中使用。",
     "updateNotesLabel": "更新内容",
     "remoteHeading": "手机 / 远程访问",
-    "remoteHint": "在局域网或 Tailscale 下用手机打开本应用。请妥善保管访问令牌；不要直接把端口暴露到公网，建议使用 Tailscale/HTTPS 或可信网络。",
+    "remoteHint": "在局域网、Tailscale 或 Cloudflare Tunnel 等 HTTPS 隧道下用手机打开本应用。请妥善保管访问令牌，切勿把原始 HTTP 端口直接转发到公网。",
     "remoteEnabledLabel": "启用手机/远程访问",
     "remotePortLabel": "端口",
     "remoteRefresh": "刷新",
@@ -1101,7 +1115,12 @@ const I18N = {
     "remoteNoAddress": "未检测到局域网地址，请确认电脑已连接 Wi-Fi / 以太网或 Tailscale。",
     "remoteTokenLabel": "访问令牌：",
     "remoteInvalidPort": "端口需在 1024–65535 之间。",
-    "remotePwaHint": "如需像 App 一样安装到桌面（PWA），请通过 HTTPS（例如 Tailscale Serve）打开链接，再在浏览器菜单中选择「添加到主屏幕」。",
+    "remotePwaHint": "如需像 App 一样安装到桌面（PWA），请通过 HTTPS（例如 Tailscale Serve 或 Cloudflare Tunnel）打开链接，再在浏览器菜单中选择「添加到主屏幕」。",
+    "remotePublicUrlLabel": "公网 HTTPS 地址（可选）",
+    "remotePublicUrlHint": "使用 Cloudflare Tunnel 或 HTTPS 反向代理时，填写公网 https 地址；保存后会显示为配对链接。隧道需要转发到本端口。",
+    "remoteInvalidPublicUrl": "请输入不带路径、查询或片段的 https:// 地址。",
+    "remoteRotate": "重新生成令牌",
+    "remoteRotateConfirm": "重新生成访问令牌？所有已配对的手机或浏览器都需要使用新链接。",
     "importFileTooLarge": "文件过大（最大 512 KB）。",
     "remoteSaveFailed": "无法将远程访问设置保存到磁盘。"
   }
@@ -4112,8 +4131,10 @@ function renderRemoteState() {
   const loaded = Boolean(data);
   const enabledNode = $("remoteEnabled");
   const portNode = $("remotePort");
+  const publicNode = $("remotePublicUrl");
   const saveBtn = $("remoteSave");
   const refreshBtn = $("remoteRefresh");
+  const rotateBtn = $("remoteRotate");
   if (enabledNode) {
     if (!state.remoteBusy) enabledNode.checked = Boolean(data && data.enabled);
     enabledNode.disabled = !loaded || Boolean(state.remoteBusy);
@@ -4124,8 +4145,15 @@ function renderRemoteState() {
     }
     portNode.disabled = !loaded || Boolean(state.remoteBusy);
   }
+  if (publicNode) {
+    if (data && document.activeElement !== publicNode) {
+      publicNode.value = typeof data.public_url === "string" ? data.public_url : "";
+    }
+    publicNode.disabled = !loaded || Boolean(state.remoteBusy);
+  }
   if (saveBtn) saveBtn.disabled = !loaded || Boolean(state.remoteBusy);
   if (refreshBtn) refreshBtn.disabled = Boolean(state.remoteBusy);
+  if (rotateBtn) rotateBtn.disabled = !loaded || Boolean(state.remoteBusy);
   let status = state.remoteNotice || "";
   if (!status && data) {
     const port = Number(data.port) || 0;
@@ -4139,8 +4167,12 @@ function renderRemoteState() {
   setText($("remoteStatus"), status);
   const token = data && typeof data.token === "string" ? data.token : "";
   const links = [];
+  if (data && typeof data.public_url === "string" && data.public_url && token) {
+    links.push(data.public_url + "/#t=" + token);
+  }
   if (window.location.protocol === "https:" && token) {
-    links.push(window.location.origin + "/#t=" + token);
+    const here = window.location.origin + "/#t=" + token;
+    if (!links.includes(here)) links.push(here);
   }
   if (data && Array.isArray(data.links)) {
     for (const link of data.links) {
@@ -4194,11 +4226,46 @@ async function saveRemoteConfig() {
     renderRemoteState();
     return;
   }
+  const publicUrl = String($("remotePublicUrl").value || "").trim();
+  if (publicUrl) {
+    let valid = false;
+    try {
+      const parsed = new URL(publicUrl);
+      valid = parsed.protocol === "https:" && !parsed.username && !parsed.password
+        && (parsed.pathname === "/" || parsed.pathname === "")
+        && !parsed.search && !parsed.hash;
+    } catch (_error) {
+      valid = false;
+    }
+    if (!valid) {
+      state.remoteNotice = t("remoteInvalidPublicUrl");
+      renderRemoteState();
+      return;
+    }
+  }
   state.remoteNotice = "";
   state.remoteBusy = true;
   renderRemoteState();
   try {
-    const data = await api("/api/remote/config", {enabled, port});
+    const data = await api("/api/remote/config", {enabled, port, public_url: publicUrl});
+    applyRemoteState(data);
+  } catch (error) {
+    if (!error.auth) state.remoteNotice = error.message || t("requestFailed");
+  } finally {
+    state.remoteBusy = false;
+    renderRemoteState();
+  }
+}
+
+async function rotateRemoteToken() {
+  if (!state.token || state.authStopped || state.remoteBusy) return;
+  if (!state.remote) return;
+  if (!window.confirm(t("remoteRotateConfirm"))) return;
+  state.remoteNotice = "";
+  state.remoteBusy = true;
+  renderRemoteState();
+  try {
+    const data = await api("/api/remote/config", {rotate_token: true});
     applyRemoteState(data);
   } catch (error) {
     if (!error.auth) state.remoteNotice = error.message || t("requestFailed");
@@ -5390,6 +5457,7 @@ function bindEvents() {
   $("updateBannerLater").addEventListener("click", dismissUpdateBanner);
   $("remoteSave").addEventListener("click", () => { saveRemoteConfig(); });
   $("remoteRefresh").addEventListener("click", () => { loadRemoteState(); });
+  $("remoteRotate").addEventListener("click", () => { rotateRemoteToken(); });
   $("remoteEnabled").addEventListener("change", () => { saveRemoteConfig(); });
   $("clashSave").addEventListener("click", saveClashPrefs);
   $("clashRefresh").addEventListener("click", () => { loadClashStatus(); });

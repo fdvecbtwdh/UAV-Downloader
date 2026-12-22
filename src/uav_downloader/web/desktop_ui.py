@@ -42,6 +42,7 @@ HTML = r'''<!doctype html>
 <p id="catStatus" class="hint" role="status" aria-live="polite"></p>
 </div>
 <div id="browseFilterPanel" class="filter-panel" hidden>
+<div class="filter-sheet-head"><span class="filter-sheet-title" data-i18n="browseFilters">Filters</span><button type="button" id="browseFilterClose" class="filter-sheet-close" data-i18n="browseFiltersDone">Done</button></div>
 <div id="browseFilterFields" class="browse-filter-fields"></div>
 <div id="browseFilterTagsWrap" class="browse-filter-tags-wrap" hidden>
 <input id="browseTagSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search tags…" data-i18n-placeholder="browseTagSearchPlaceholder">
@@ -55,7 +56,9 @@ HTML = r'''<!doctype html>
 <span id="browseFilterStatus" class="hint" role="status" aria-live="polite"></span>
 </div>
 </div>
+<div id="browseFilterBackdrop" class="filter-backdrop" hidden></div>
 <div class="speedtest-row">
+<button type="button" id="browseFilterToggle" class="mobile-filter-btn" aria-expanded="false" aria-controls="browseFilterPanel" data-i18n="browseFilters">Filters</button>
 <button type="button" id="speedTest" data-i18n="speedTest">Speed test</button>
 <span id="speedLatency" class="speed-latency" role="status" aria-live="polite"></span>
 </div>
@@ -692,6 +695,9 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .filter-link-title{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
 .browse-filter-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .browse-filter-actions .hint{flex:1 1 200px;min-height:1.2em}
+.mobile-filter-btn,.filter-sheet-head,.filter-backdrop{display:none}
+.filter-sheet-title{font-weight:800;font-size:1rem}
+.filter-sheet-close{padding:6px 14px;font-size:.8rem;border-radius:999px}
 .browse-explore{display:flex;flex-direction:column;gap:20px}
 .explore-rows{display:flex;flex-direction:column;gap:24px}
 .explore-section{display:flex;flex-direction:column;gap:10px}
@@ -770,33 +776,83 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .inline-row input[type="url"]{flex:1 1 240px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:700px){
-  .header-inner{padding:10px 14px;gap:10px}
-  .product{font-size:1.05rem}
-  .header-controls{width:100%;gap:8px}
-  .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto;border-radius:12px;scrollbar-width:none}
-  .tabs::-webkit-scrollbar{display:none}
-  .tab-btn{flex:0 0 auto;padding:9px 13px;text-align:center;white-space:nowrap}
-  .mode-toggle{font-size:.78rem}
-  .main{padding:12px 10px calc(32px + env(safe-area-inset-bottom))}
+  .app-header{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg)}
+  .header-inner{padding:8px 12px;gap:8px;flex-wrap:nowrap;align-items:center}
+  .product{font-size:1rem;min-width:0;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .product-mark{font-size:.64rem;padding:1px 5px}
+  .header-controls{width:auto;gap:6px;margin-left:auto;flex-wrap:nowrap}
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;width:100%;border-radius:0;border:0;border-top:1px solid var(--border);background:var(--header-bg);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);padding:5px 4px calc(5px + env(safe-area-inset-bottom));gap:2px;overflow:visible;box-shadow:0 -4px 16px #0004}
+  .tab-btn{flex:1 1 0;min-width:0;padding:8px 1px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.7rem;line-height:1.15;border-radius:10px}
+  .mode-toggle{padding:6px 10px;font-size:.7rem;white-space:nowrap;border-radius:999px;flex:0 0 auto}
+  .main{padding:10px 10px calc(78px + env(safe-area-inset-bottom))}
   .view{gap:12px}
   .panel{padding:12px}
-  .field-row{flex-direction:column;align-items:stretch}
+  .field-row{flex-direction:column;align-items:stretch;gap:10px;min-width:0}
+  .field-row > .field{width:100%;max-width:100%;min-width:0}
+  .field-grow{flex:0 0 auto;width:100%;min-width:0}
   .selection-bar{padding:9px 10px}
   .selected-count{flex:1 1 100%}
   .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
   html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-  html:not([data-ui-mode="lite"]) .video-title{font-size:.88rem}
+  html:not([data-ui-mode="lite"]) .video-title{font-size:.9rem}
+  /* Browse: one large cover per row on phones and compact horizontal pickers. */
+  #videoGrid{grid-template-columns:minmax(0,1fr);gap:16px}
+  html:not([data-ui-mode="lite"]) #videoGrid{grid-template-columns:minmax(0,1fr);gap:18px}
+  #videoGrid .video-card{contain-intrinsic-size:320px}
+  #videoGrid .video-title{font-size:.96rem;padding:10px 8px 6px}
+  html:not([data-ui-mode="lite"]) #videoGrid .video-title{font-size:1rem;padding:10px 2px 4px}
+  #videoGrid .card-actions{padding:6px 8px 8px}
+  html:not([data-ui-mode="lite"]) #videoGrid .card-actions{padding:8px 2px 4px}
+  #videoGrid .card-actions button{padding:10px 8px;font-size:.82rem}
+  .browse-controls{gap:10px}
+  html:not([data-ui-mode="lite"]) .browse-controls{gap:10px}
+  .browse-controls .field{gap:5px}
+  .browse-controls .field-label{font-size:.72rem}
+  .browse-controls .search-form .search-line{gap:6px}
+  .browse-controls .search-line{flex-wrap:nowrap}
+  .browse-controls .search-line input{flex:1 1 0;width:0;min-width:0;padding:10px 14px}
+  .browse-controls .search-line button{flex:0 0 auto;padding:10px 16px}
+  #siteSelect,#categoryList{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px;width:100%;min-width:0;max-width:100%}
+  #siteSelect::-webkit-scrollbar,#categoryList::-webkit-scrollbar{display:none}
+  #siteSelect .chip,#categoryList .chip{flex:0 0 auto;white-space:nowrap}
+  .browse-nav-row{flex-wrap:nowrap;align-items:center;gap:6px;overflow:hidden}
+  #browseHomeBtn{flex:0 0 auto}
+  #categoryList{flex:1 1 auto;min-width:0}
+  .browse-controls .speedtest-row{border-top:0;padding-top:0;gap:8px}
+  .mobile-filter-btn{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;padding:8px 14px;font-size:.82rem;font-weight:650;background:var(--chip-bg)}
+  .mobile-filter-btn[aria-expanded="true"]{background:var(--selected-bg);border-color:var(--accent);color:var(--selected-ink)}
+  .filter-panel{display:none}
+  .filter-panel.mobile-open{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:45;max-height:84vh;max-height:84dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;padding:12px 14px calc(18px + env(safe-area-inset-bottom));border-color:var(--border-strong);box-shadow:0 -12px 40px #000a}
+  body.filter-sheet-open{overflow:hidden}
+  .filter-sheet-head{display:flex;align-items:center;justify-content:space-between;position:sticky;top:-12px;z-index:2;margin:-12px -14px 0;padding:12px 14px 8px;background:var(--panel);border-bottom:1px solid var(--border)}
+  .filter-sheet-close{padding:6px 14px;font-size:.8rem;border-radius:999px}
+  .filter-backdrop{display:block;position:fixed;inset:0;z-index:40;background:#000a}
+  .filter-panel.mobile-open .browse-filter-fields{grid-template-columns:1fr}
+  .filter-panel.mobile-open .browse-filter-tags{max-height:none;overflow:visible;flex-wrap:wrap}
+  .filter-panel.mobile-open .browse-filter-links{grid-template-columns:1fr;max-height:none;overflow:visible}
+  .filter-panel.mobile-open .browse-filter-actions{position:sticky;bottom:-18px;background:var(--panel);padding:10px 0 calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--border);z-index:2}
+  .filter-panel.mobile-open .browse-filter-actions .hint{flex:1 1 100%;min-height:0}
+  .filter-panel.mobile-open .browse-filter-actions button{flex:1 1 auto}
   .settings-grid,.browse-filter-fields,.browse-filter-links,.watcher-site-override{grid-template-columns:1fr}
   .browse-filter-links{max-height:260px}
-  .explore-row{grid-auto-columns:minmax(150px,190px);gap:12px}
+  .explore-row{grid-auto-columns:min(82vw,340px);gap:12px;padding-bottom:8px;scrollbar-width:none}
+  .explore-row::-webkit-scrollbar{display:none}
+  .explore-row .video-card{contain-intrinsic-size:260px}
   .explore-rows{gap:18px}
-  .filter-panel{padding:12px}
+  .explore-title{font-size:1rem}
+  .browse-controls .speed-latency{font-size:.78rem;line-height:1.35}
   .dl-row{gap:10px;padding:10px}
   .dl-thumb{width:64px;height:36px;flex:0 0 64px;border-radius:8px}
   .dl-actions button{padding:8px 11px}
+  .downloads-toolbar{gap:8px}
+  .toolbar-row{gap:6px}
+  .downloads-toolbar .toolbar-row button{flex:1 1 calc(50% - 4px);min-width:0;padding-left:8px;padding-right:8px}
+  .downloads-toolbar .toolbar-row select{flex:1 1 100%;width:100%;min-width:0}
+  .downloads-toolbar .speed-label{flex:1 1 100%}
   .watch-title{font-size:1.1rem}
   .watch-info{padding:12px}
   .watch-source-row{padding:10px 12px}
+  html:not([data-ui-mode="lite"]) .selection-bar.has-selection{bottom:calc(58px + env(safe-area-inset-bottom))}
   .watcher-targets{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
   .watcher-actions button{flex:1 1 auto}
   .update-banner{margin:8px 10px 0;padding:10px 12px}
@@ -805,11 +861,15 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   .pager button{padding:9px 16px}
 }
 @media (max-width:420px){
-  .video-grid,html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  .video-title,html:not([data-ui-mode="lite"]) .video-title{padding:8px 8px 4px;font-size:.84rem}
+  .header-inner{padding:8px 10px}
+  .tab-btn{font-size:.66rem;padding:8px 1px}
+  .video-title{font-size:.86rem;padding:8px 8px 4px}
+  html:not([data-ui-mode="lite"]) .video-title{font-size:.88rem}
   .card-actions{padding:6px 8px 8px}
-  .card-actions button{font-size:.76rem;padding:7px 6px}
-  .explore-row{grid-auto-columns:minmax(140px,170px)}
+  .card-actions button{font-size:.78rem;padding:8px 6px}
+  #videoGrid .video-title{font-size:.95rem;padding:10px 6px 6px}
+  html:not([data-ui-mode="lite"]) #videoGrid .video-title{font-size:.98rem;padding:10px 2px 4px}
+  .explore-row{grid-auto-columns:min(84vw,330px)}
   .watch-title{font-size:1rem}
   .product-mark{display:none}
 }
@@ -818,16 +878,22 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   input,select,textarea{font-size:16px}
   button{padding-top:9px;padding-bottom:9px}
   .chip{padding-top:8px;padding-bottom:8px}
-  .tab-btn{padding:10px 14px}
   .card-actions button{padding:10px 8px}
   .dl-actions button{padding:9px 12px}
   .watch-desc-toggle{padding:8px 14px}
   .filter-tag-btn{padding:7px 12px}
 }
+@media (pointer:coarse) and (min-width:701px){
+  .tab-btn{padding:10px 14px}
+}
 @media (display-mode:standalone){
   .app-header{padding-top:env(safe-area-inset-top)}
   .main{padding-bottom:calc(32px + env(safe-area-inset-bottom))}
   html:not([data-ui-mode="lite"]) .selection-bar.has-selection{bottom:calc(18px + env(safe-area-inset-bottom))}
+}
+@media (display-mode:standalone) and (max-width:700px){
+  .main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  html:not([data-ui-mode="lite"]) .selection-bar.has-selection{bottom:calc(60px + env(safe-area-inset-bottom))}
 }
 '''
 
@@ -926,6 +992,7 @@ const I18N = {
     "filterGenre": "Type", "filterSort": "Sort", "filterDate": "Release date", "filterDuration": "Duration",
     "filterTags": "Tags", "filterHotTime": "Hot time", "filterCategory": "Category", "filterAny": "Any",
     "applyFilters": "Apply filters", "resetFilters": "Reset", "exploreMore": "More",
+    "browseFilters": "Filters", "browseFiltersDone": "Done",
     "filtersEmpty": "Choose at least one filter or enter a search term.",
     "missavFilterNeedsQuery": "Enter a search term to use MissAV filters.",
     "tabWatcher": "Watcher", "watcherStart": "Start monitoring", "watcherStop": "Stop", "watcherScanNow": "Check now",
@@ -1070,6 +1137,7 @@ const I18N = {
     "filterGenre": "类型", "filterSort": "排序方式", "filterDate": "发布日期", "filterDuration": "时长",
     "filterTags": "标签", "filterHotTime": "热门时间", "filterCategory": "分类", "filterAny": "全部",
     "applyFilters": "应用筛选", "resetFilters": "重置", "exploreMore": "查看全部",
+    "browseFilters": "筛选", "browseFiltersDone": "完成",
     "filtersEmpty": "请至少选择一个筛选条件或输入搜索词。",
     "missavFilterNeedsQuery": "MissAV 的筛选需要先输入搜索词。",
     "tabWatcher": "追踪", "watcherStart": "开始监控", "watcherStop": "停止", "watcherScanNow": "立即检查",
@@ -2061,6 +2129,7 @@ function selectSite(key) {
   state.filterSelection = {};
   state.filterTagQuery = "";
   state.exploreData = null;
+  setFilterSheet(false);
   $("searchInput").value = "";
   clearSelectedVideos();
   bumpGeneration();
@@ -2367,12 +2436,27 @@ function renderBrowseFilterTags() {
   $("browseFilterTagsEmpty").hidden = shown > 0;
 }
 
+function setFilterSheet(open) {
+  const panel = $("browseFilterPanel");
+  const backdrop = $("browseFilterBackdrop");
+  const toggle = $("browseFilterToggle");
+  if (!panel) return;
+  const on = Boolean(open);
+  panel.classList.toggle("mobile-open", on);
+  if (backdrop) backdrop.hidden = !on;
+  if (toggle) toggle.setAttribute("aria-expanded", on ? "true" : "false");
+  document.body.classList.toggle("filter-sheet-open", on);
+}
+
 function renderBrowseFilters() {
   const panel = $("browseFilterPanel");
+  const toggle = $("browseFilterToggle");
   const data = state.filters;
   const facets = data && Array.isArray(data.facets) ? data.facets : [];
   const links = data && Array.isArray(data.links) ? data.links : [];
   if (!data || (!facets.length && !links.length)) {
+    setFilterSheet(false);
+    if (toggle) toggle.hidden = true;
     panel.hidden = true;
     $("browseFilterFields").replaceChildren();
     $("browseFilterTagsWrap").hidden = true;
@@ -2382,6 +2466,7 @@ function renderBrowseFilters() {
     renderStatus($("browseFilterStatus"), null);
     return;
   }
+  if (toggle) toggle.hidden = false;
   panel.hidden = false;
   const fields = document.createDocumentFragment();
   for (const facet of facets) {
@@ -2436,6 +2521,7 @@ function renderBrowseFilters() {
           state.base = option.url;
           state.page = 1;
           state.hasNext = false;
+          setFilterSheet(false);
           hideExplore();
           updateCategoryActive();
           loadPage(1);
@@ -2531,6 +2617,7 @@ async function applyBrowseFilters() {
   }
   renderStatus($("browseFilterStatus"), null);
   clearSelectedVideos();
+  setFilterSheet(false);
   payload.site = site;
   if (query) payload.query = query;
   await runBrowseRequest("/api/browse", payload, query);
@@ -5298,6 +5385,7 @@ function switchTab(name) {
     $("viewWatch").hidden = true;
     state.watch = null;
   }
+  setFilterSheet(false);
   if (name !== "downloads") clearPollTimer();
   if (name !== "watcher") clearWatcherPoll();
   for (const btn of document.querySelectorAll(".tab-btn")) {
@@ -5319,6 +5407,7 @@ function switchTab(name) {
   if (name === "settings" && state.token && !state.authStopped && !state.cfLoaded) loadCfHosts();
   if (name === "settings" && state.token && !state.authStopped) loadClashStatus();
   if (name === "settings" && state.token && !state.authStopped) loadRemoteState();
+  if (window.matchMedia && window.matchMedia("(max-width:700px)").matches) window.scrollTo(0, 0);
 }
 
 function bindEvents() {
@@ -5331,6 +5420,14 @@ function bindEvents() {
   });
   $("browseApplyFilters").addEventListener("click", () => { applyBrowseFilters(); });
   $("browseResetFilters").addEventListener("click", resetBrowseFilters);
+  $("browseFilterToggle").addEventListener("click", () => {
+    setFilterSheet(!$("browseFilterPanel").classList.contains("mobile-open"));
+  });
+  $("browseFilterClose").addEventListener("click", () => { setFilterSheet(false); });
+  $("browseFilterBackdrop").addEventListener("click", () => { setFilterSheet(false); });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setFilterSheet(false);
+  });
   $("browseTagSearch").addEventListener("input", () => {
     if (state.tagSearchTimer !== null) clearTimeout(state.tagSearchTimer);
     state.tagSearchTimer = setTimeout(() => {

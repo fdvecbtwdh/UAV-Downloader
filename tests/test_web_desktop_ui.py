@@ -1062,9 +1062,12 @@ def test_phone_remote_access_and_pwa_wired():
         'id="remoteRefresh"', 'id="remoteRotate"', 'id="remoteStatus"',
         'id="remoteLinks"', 'id="remoteEmpty"', 'id="remoteTokenRow"',
         'id="remoteToken"', 'id="remotePublicUrl"',
+        'id="browseFilterToggle"', 'id="browseFilterClose"',
+        'id="browseFilterBackdrop"',
         'data-i18n="remoteHeading"', 'data-i18n="remoteEnabledLabel"',
         'data-i18n="remotePwaHint"', 'data-i18n="remotePublicUrlLabel"',
-        'data-i18n="remoteRotate"',
+        'data-i18n="remoteRotate"', 'data-i18n="browseFilters"',
+        'data-i18n="browseFiltersDone"',
     ):
         assert marker in HTML, marker
 
@@ -1108,6 +1111,16 @@ def test_phone_remote_access_and_pwa_wired():
         '$("remoteRefresh").addEventListener("click"',
         '$("remoteRotate").addEventListener("click"',
         '$("remoteEnabled").addEventListener("change"',
+        # Mobile filter sheet.
+        'function setFilterSheet(open)',
+        'panel.classList.toggle("mobile-open", on)',
+        'document.body.classList.toggle("filter-sheet-open", on)',
+        '$("browseFilterToggle").addEventListener("click"',
+        '$("browseFilterClose").addEventListener("click"',
+        '$("browseFilterBackdrop").addEventListener("click"',
+        'if (event.key === "Escape") setFilterSheet(false);',
+        'setFilterSheet(false);',
+        'if (window.matchMedia && window.matchMedia("(max-width:700px)").matches) window.scrollTo(0, 0);',
         'if (name === "settings" && state.token && !state.authStopped) loadRemoteState();',
         'renderRemoteState();',
         # Token is remembered for PWA launches (fragment first, storage fallback).
@@ -1175,12 +1188,22 @@ def test_phone_remote_access_and_pwa_wired():
         'overflow-x:auto',
         'grid-template-columns:repeat(auto-fill,minmax(150px,1fr))',
         'html:not([data-ui-mode="lite"]) .video-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}',
-        '.tabs{width:100%;flex-wrap:nowrap;overflow-x:auto;border-radius:12px;scrollbar-width:none}',
+        '.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;width:100%',
+        '#videoGrid{grid-template-columns:minmax(0,1fr);gap:16px}',
+        'html:not([data-ui-mode="lite"]) #videoGrid{grid-template-columns:minmax(0,1fr);gap:18px}',
+        '.explore-row{grid-auto-columns:min(82vw,340px);gap:12px;padding-bottom:8px;scrollbar-width:none}',
+        '.field-grow{flex:0 0 auto;width:100%;min-width:0}',
+        '.filter-panel.mobile-open{display:flex;position:fixed',
+        '.mobile-filter-btn{display:inline-flex',
+        '#siteSelect,#categoryList{flex-wrap:nowrap;overflow-x:auto',
         '.settings-grid,.browse-filter-fields,.browse-filter-links,.watcher-site-override{grid-template-columns:1fr}',
         'input,select,textarea{font-size:16px}',
         'env(safe-area-inset-bottom)',
     ):
         assert needle in CSS, needle
+    assert '.mobile-filter-btn,.filter-sheet-head,.filter-backdrop{display:none}' in CSS
+    # Mobile nav must not be clobbered by the coarse-pointer rule.
+    assert '@media (pointer:coarse) and (min-width:701px){' in CSS
 
     # The original desktop grid template stays the default.
     assert 'grid-template-columns:repeat(auto-fill,minmax(230px,1fr))' in CSS

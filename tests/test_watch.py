@@ -528,6 +528,177 @@ def test_media_get_rewrites_hls_manifest_and_children(monkeypatch):
         assert kwargs['headers']['Referer'] == page
 
 
+def test_media_relay_reuses_http_session_and_caches_completed_response(
+        monkeypatch):
+    service = watch.WatchService()
+    page = 'https://hanime1.me/watch?v=1'
+    session = watch._MediaSession('M' * 16, 'hanime1', page,
+                                  lambda _url: {'Referer': page})
+    token1 = session.register('https://cdn.example/one.mp4', kind='mp4')
+    token2 = session.register('https://cdn.example/two.mp4', kind='mp4')
+    service._store_session(session)
+    responses = {
+        'https://cdn.example/one.mp4': FakeResponse(
+            status=206,
+            headers={'Content-Type': 'video/mp4', 'Content-Length': '4'},
+            chunks=[b'ab', b'cd'], url='https://cdn.example/one.mp4'),
+        'https://cdn.example/two.mp4': FakeResponse(
+            status=200,
+            headers={'Content-Type': 'video/mp4', 'Content-Length': '2'},
+            chunks=[b'ef'], url='https://cdn.example/two.mp4'),
+    }
+    created = []
+    calls = []
+
+    def factory():
+        current = FakeHttpSession(responses, calls)
+        created.append(current)
+        return current
+
+    monkeypatch.setattr(watch, '_new_http_session', factory)
+
+    first = service.media_get(session.sid, token1, 'bytes=0-3')
+    assert b''.join(first.chunks) == b'abcd'
+    first.close()
+    # Same token + Range is served from the bounded relay cache.
+    cached = service.media_get(session.sid, token1, 'bytes=0-3')
+    assert cached.status == 206 and b''.join(cached.chunks) == b'abcd'
+    cached.close()
+    assert len(calls) == 1
+    # A different media request reuses the same upstream Session.
+    second = service.media_get(session.sid, token2)
+    assert b''.join(second.chunks) == b'ef'
+    second.close()
+    assert len(created) == 1 and created[0].closed is False
+    assert len(calls) == 2
+    service.close()
+    assert created[0].closed is True
+
+
+def test_media_cache_normalizes_invalid_ranges_and_evicts_by_count(monkeypatch):
+    cache = watch._MediaCache(limit=100, max_entries=2)
+    cache.put(('a',), 200, {}, b'1' * 20)
+    cache.put(('b',), 200, {}, b'2' * 20)
+    cache.put(('c',), 200, {}, b'3' * 20)
+    assert len(cache._items) == 2 and cache.get(('a',)) is None
+    cache.put(('d',), 200, {}, b'4' * 101)
+    assert cache.get(('d',)) is None  # over the cache byte limit
+    cache.clear()
+    assert cache.get(('b',)) is None
+
+    service = watch.WatchService()
+    session = watch._MediaSession('N' * 16, 'hanime1',
+                                  'https://hanime1.me/watch?v=1', None)
+    token = session.register('https://cdn.example/v.mp4', kind='mp4')
+    service._store_session(session)
+    response = FakeResponse(
+        headers={'Content-Type': 'video/mp4', 'Content-Length': '2'},
+        chunks=[b'ok'])
+    calls = install_transport(monkeypatch, {
+        'https://cdn.example/v.mp4': response})
+    first = service.media_get(session.sid, token, 'items=0-1')
+    assert b''.join(first.chunks) == b'ok'
+    first.close()
+    second = service.media_get(session.sid, token, 'bytes=abc')
+    assert b''.join(second.chunks) == b'ok'
+    second.close()
+    assert len(calls) == 1
+    assert 'Range' not in calls[0][1]['headers']
+
+
+def test_media_get_416_has_zero_content_length(monkeypatch):
+    service = watch.WatchService()
+    session = watch._MediaSession('X' * 16, 'hanime1',
+                                  'https://hanime1.me/watch?v=1', None)
+    token = session.register('https://cdn.example/v.mp4', kind='mp4')
+    service._store_session(session)
+    install_transport(monkeypatch, {
+        'https://cdn.example/v.mp4': FakeResponse(
+            status=416,
+            headers={'Content-Type': 'text/html', 'Content-Length': '150'},
+            chunks=[b'error page'], url='https://cdn.example/v.mp4'),
+    })
+    result = service.media_get(session.sid, token, 'bytes=99999-')
+    assert result.status == 416
+    assert result.headers['Content-Length'] == '0'
+    assert b''.join(result.chunks) == b''
+    result.close()
+
+
+def test_media_binary_headers_drop_bad_or_encoded_content_length():
+    response = FakeResponse(headers={
+        'Content-Type': 'video/mp4', 'Content-Length': '150',
+        'Content-Encoding': 'gzip'})
+    headers = watch._binary_headers(response, 'mp4')
+    assert 'Content-Length' not in headers
+    response = FakeResponse(headers={
+        'Content-Type': 'video/mp4', 'Content-Length': 'not-a-number'})
+    assert 'Content-Length' not in watch._binary_headers(response, 'mp4')
+    response = FakeResponse(headers={
+        'Content-Type': 'video/mp4', 'Content-Length': '123'})
+    assert watch._binary_headers(response, 'mp4')['Content-Length'] == '123'
+
+
+def test_media_get_does_not_cache_hls_manifest_and_reregisters(monkeypatch):
+    service = watch.WatchService()
+    page = 'https://jable.tv/videos/x/'
+    session = watch._MediaSession('H' * 16, 'jable', page,
+                                  lambda _url: {'Referer': page})
+    manifest_url = 'https://cdn.example/path/index.m3u8'
+    token = session.register(manifest_url, kind='hls')
+    service._store_session(session)
+    calls = []
+    state = {'n': 0}
+
+    def manifest(_kwargs):
+        state['n'] += 1
+        if state['n'] == 1:
+            text = '#EXTM3U\n#EXTINF:2,\nseg1.ts\n'
+        else:
+            text = '#EXTM3U\n#EXTINF:2,\nseg1.ts\n#EXTINF:2,\nseg2.ts\n'
+        return FakeResponse(
+            headers={'Content-Type': 'application/vnd.apple.mpegurl'},
+            chunks=[text.encode()], url=manifest_url)
+
+    monkeypatch.setattr(watch, '_new_http_session', lambda: FakeHttpSession(
+        {manifest_url: manifest}, calls))
+    first = service.media_get(session.sid, token)
+    body1 = b''.join(first.chunks).decode()
+    first.close()
+    second = service.media_get(session.sid, token)
+    body2 = b''.join(second.chunks).decode()
+    second.close()
+    assert len(calls) == 2
+    assert body1.count('#EXTINF') == 1
+    assert body2.count('#EXTINF') == 2
+    assert all(line.startswith('/media/') or line.startswith('#')
+               for line in body2.splitlines() if line)
+
+
+def test_media_http_session_rejects_cookies():
+    session = watch._new_http_session()
+    try:
+        assert session.trust_env is False
+        policy = session.cookies.get_policy()
+        assert policy.set_ok(None, None) is False
+        assert policy.return_ok(None, None) is False
+    finally:
+        session.close()
+
+
+def test_shared_ssl_adapter_does_not_reload_cafile_for_default_verify():
+    from types import SimpleNamespace
+    from uav_downloader.core.ssl import SharedSSLAdapter
+
+    adapter = object.__new__(SharedSSLAdapter)
+    conn = SimpleNamespace(cert_reqs=None, ca_certs='old', ca_cert_dir='old')
+    SharedSSLAdapter.cert_verify(
+        adapter, conn, 'https://cdn.example/video.mp4', True, None)
+    assert conn.cert_reqs == 'CERT_REQUIRED'
+    assert conn.ca_certs is None
+    assert conn.ca_cert_dir is None
+
+
 def test_media_get_follows_only_public_redirects(monkeypatch):
     service = watch.WatchService()
     session = watch._MediaSession('R' * 16, 'hanime1', 'https://hanime1.me/watch?v=1', None)
@@ -913,6 +1084,49 @@ def test_server_media_route_streams_and_handles_errors(watch_server):
     assert _http(base, f'/media/{sid}/{token}')[0] == 404
     assert _http(base, '/media/short/token')[0] == 404
     assert _http(base, f'/media/{sid}/{token}?query=1')[0] == 400
+
+
+def test_server_uses_http11_keep_alive_and_closes_unknown_length_media(
+        watch_server):
+    from http.client import HTTPConnection
+    from urllib.parse import urlsplit
+
+    base, service = watch_server
+    parsed = urlsplit(base)
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    try:
+        conn.request('GET', '/hls.js')
+        first = conn.getresponse()
+        assert first.version == 11
+        first.read()
+        # Reuse the same socket for a second request.
+        conn.request('GET', '/manifest.webmanifest')
+        second = conn.getresponse()
+        assert second.status == 200 and second.version == 11
+        second.read()
+    finally:
+        conn.close()
+
+    service.media = watch.MediaResponse(
+        200, {'Content-Type': 'video/mp4'}, iter([b'body']))
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    try:
+        conn.request('GET', f'/media/{"S" * 16}/{"T" * 24}')
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.getheader('Connection') == 'close'
+        assert response.read() == b'body'
+    finally:
+        conn.close()
+
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    try:
+        conn.request('GET', '/hls.js', body=b'x')
+        response = conn.getresponse()
+        assert response.status == 400
+        assert response.read()
+    finally:
+        conn.close()
 
 
 def test_server_media_route_returns_502_on_upstream_error(watch_server):

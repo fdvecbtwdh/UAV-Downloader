@@ -189,11 +189,30 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
     }
 
     class Handler(BaseHTTPRequestHandler):
-        protocol_version = 'HTTP/1.0'
+        protocol_version = 'HTTP/1.1'
 
         def setup(self):
             super().setup()
             self.connection.settimeout(8)
+
+        def handle_one_request(self):
+            # Keep-alive connections wait briefly for the next request rather
+            # than tying up a worker thread/slot for the full API timeout.
+            if not self.close_connection:
+                try:
+                    self.connection.settimeout(2.5)
+                except OSError:
+                    pass
+            super().handle_one_request()
+
+        def parse_request(self):
+            try:
+                return super().parse_request()
+            finally:
+                try:
+                    self.connection.settimeout(8)
+                except OSError:
+                    pass
 
         def log_message(self, *_args):
             pass  # Never log Authorization, attacker-controlled paths or tokens.
@@ -327,7 +346,23 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
         def _send_media(self, result):
             try:
                 self.send_response(result.status)
+                headers = {
+                    str(name).lower(): str(value)
+                    for name, value in result.headers.items()
+                }
+                declared = None
+                raw_length = headers.get('content-length')
+                if raw_length is not None:
+                    try:
+                        candidate = int(raw_length)
+                    except (TypeError, ValueError):
+                        candidate = -1
+                    if candidate >= 0:
+                        declared = candidate
                 for name, value in result.headers.items():
+                    if (str(name).lower() == 'content-length'
+                            and declared is None):
+                        continue
                     self.send_header(str(name), str(value))
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('X-Content-Type-Options', 'nosniff')
@@ -336,16 +371,29 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                 self.send_header(
                     'Permissions-Policy',
                     'camera=(), microphone=(), geolocation=(), payment=()')
+                if declared is None:
+                    # HTTP/1.1 keep-alive needs an explicit length; an
+                    # unknown-size stream must close after the body.
+                    self.close_connection = True
+                    self.send_header('Connection', 'close')
                 self.end_headers()
+                written = 0
                 for chunk in result.chunks:
                     if chunk:
+                        written += len(chunk)
                         self.wfile.write(chunk)
+                if declared is not None and written != declared:
+                    # Do not reuse a connection whose framing no longer matches
+                    # the advertised Content-Length.
+                    self.close_connection = True
                 try:
                     self.wfile.flush()
                 except Exception:
                     pass
             except (ConnectionError, TimeoutError, OSError):
-                pass  # The player closed the connection mid-stream.
+                self.close_connection = True
+            except Exception:
+                self.close_connection = True
             finally:
                 result.close()
 
@@ -361,17 +409,46 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                     or '\n' in range_header)):
                 range_header = ''
             try:
+                # A slow phone or tunnel may pause between writes; keep
+                # API/request timeouts short but allow media streaming to
+                # outlast a single short socket timeout.
+                self.connection.settimeout(60)
                 result = service.media_get(
                     match.group(1), match.group(2), range_header)
             except MediaNotFound:
                 self._send(404, {'error': 'Not found'})
+                self.connection.settimeout(8)
                 return
             except Exception:
                 self._send(502, {'error': 'Media unavailable'})
+                self.connection.settimeout(8)
                 return
-            self._send_media(result)
+            try:
+                self._send_media(result)
+            finally:
+                try:
+                    self.connection.settimeout(8)
+                except OSError:
+                    pass
+
+        def _request_has_body(self):
+            if self.headers.get('Transfer-Encoding'):
+                return True
+            lengths = self.headers.get_all('Content-Length', [])
+            if not lengths:
+                return False
+            if len(lengths) != 1:
+                return True
+            try:
+                return int(lengths[0]) != 0
+            except (TypeError, ValueError):
+                return True
 
         def do_GET(self):
+            if self._request_has_body():
+                self.close_connection = True
+                self._send(400, {'error': 'GET request bodies are not accepted'})
+                return
             if not self._guard():
                 return
             static = {
@@ -405,21 +482,59 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
             else:
                 self._send(404, {'error': 'Not found'})
 
+        def _drain_chunked_body(self, limit=MAX_BODY):
+            """Best-effort bounded discard of a chunked request body."""
+            total = 0
+            try:
+                while True:
+                    line = self.rfile.readline(64)
+                    if not line:
+                        return False
+                    size_text = line.split(b';', 1)[0].strip()
+                    size = int(size_text, 16)
+                    if size < 0:
+                        return False
+                    total += size
+                    if total > limit:
+                        return False
+                    if size == 0:
+                        while True:
+                            tail = self.rfile.readline(1024)
+                            if tail in (b'\r\n', b'\n', b''):
+                                return True
+                    remaining = size + 2
+                    while remaining > 0:
+                        data = self.rfile.read(min(remaining, 65536))
+                        if not data:
+                            return False
+                        remaining -= len(data)
+            except (ValueError, OSError):
+                return False
+
         def do_POST(self):
             # Consume a small declared body before any early rejection.  Closing
             # a socket with unread request bytes makes the client see a TCP RST
             # (ConnectionAbortedError) instead of the 401/403/400 response.
             declared_body = None
+            unread_body = False
             try:
                 lengths = self.headers.get_all('Content-Length', [])
-                if (not self.headers.get('Transfer-Encoding')
-                        and len(lengths) == 1):
+                if self.headers.get('Transfer-Encoding'):
+                    unread_body = not self._drain_chunked_body()
+                elif len(lengths) == 1:
                     declared = int(lengths[0])
                     if 0 < declared <= MAX_BODY:
                         declared_body = self.rfile.read(declared)
+                    elif declared > MAX_BODY:
+                        unread_body = True
+                else:
+                    unread_body = True
             except (ValueError, OSError):
                 declared_body = None
+                unread_body = True
             if not self._guard() or not self._auth():
+                if unread_body:
+                    self.close_connection = True
                 return
             try:
                 lengths = self.headers.get_all('Content-Length', [])
@@ -428,6 +543,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                         'Content-Length is required; chunked bodies are not accepted')
                 size = int(lengths[0])
                 if not 0 < size <= MAX_BODY:
+                    if unread_body:
+                        self.close_connection = True
                     self._send(413, {'error': 'Request is too large or empty'})
                     return
                 if self.headers.get_content_type() != 'application/json':
@@ -467,11 +584,13 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                 else:
                     self._send(200, result)
             except KeyError:
+                self.close_connection = True
                 self._send(404, {'error': 'Not found'})
             except StorageWriteError:
                 self._send(503, {
                     'error': 'Storage failed; queue halted. Check disk health before resuming.'})
             except (ValueError, TypeError, UnicodeError, RecursionError):
+                self.close_connection = True
                 self._send(400, {'error': 'Invalid request or unsupported value'})
             except WatchError as exc:
                 self._send(503, {

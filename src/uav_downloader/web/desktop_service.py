@@ -322,6 +322,11 @@ class DesktopService:
         except Exception:
             pass
         try:
+            if self._watch is not None:
+                self._watch.close()
+        except Exception:
+            pass
+        try:
             self._manager.cancel_all(cleanup=False)
         except Exception:
             pass

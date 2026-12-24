@@ -17,6 +17,15 @@ import html
 import re
 import secrets
 import threading
+from http.cookiejar import DefaultCookiePolicy
+
+
+class _NoCookiePolicy(DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+    def return_ok(self, cookie, request):
+        return False
 from datetime import date
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -59,6 +68,11 @@ _MAX_RELATED = 12
 _MAX_TAGS = 30
 _MAX_MANIFEST = 4 * 1024 * 1024
 _MAX_SEGMENT = 64 * 1024 * 1024
+_MEDIA_CACHE_BYTES = 96 * 1024 * 1024
+_MEDIA_CACHE_ENTRY_MAX = 8 * 1024 * 1024
+_MEDIA_CACHE_MAX_ENTRIES = 512
+_MEDIA_POOL_CONNECTIONS = 8
+_MEDIA_POOL_MAXSIZE = 24
 
 # Matches URI="..." / URI='...' attributes in HLS tags (EXT-X-KEY, EXT-X-MAP,
 # EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...).
@@ -884,12 +898,131 @@ def _new_http_session():
         session.trust_env = False
     except Exception:
         pass
+    try:
+        # Media relay requests are anonymous; never persist upstream cookies
+        # across tokens, watch sessions or concurrent threads.
+        jar = requests.cookies.RequestsCookieJar()
+        jar.set_policy(_NoCookiePolicy())
+        session.cookies = jar
+    except Exception:
+        pass
+    try:
+        from uav_downloader.core.ssl import SharedSSLAdapter
+        session.mount(
+            'https://',
+            SharedSSLAdapter(
+                pool_connections=_MEDIA_POOL_CONNECTIONS,
+                pool_maxsize=_MEDIA_POOL_MAXSIZE,
+                max_retries=0))
+    except Exception:
+        pass
     return session
 
 
-def _open_upstream(url, headers, *, range_header=''):
-    session = _new_http_session()
-    request_headers = dict(headers or {})
+class _MediaHttpPool:
+    """Reuse requests Sessions so upstream TLS connections stay warm."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sessions = {}
+        self._retired = []
+
+    @staticmethod
+    def _key(proxy_kwargs):
+        proxies = {}
+        if isinstance(proxy_kwargs, dict):
+            raw = proxy_kwargs.get('proxies')
+            if isinstance(raw, dict):
+                proxies = raw
+        return tuple(sorted((str(k), str(v)) for k, v in proxies.items()))
+
+    def get(self, proxy_kwargs):
+        key = self._key(proxy_kwargs)
+        with self._lock:
+            session = self._sessions.get(key)
+            if session is None:
+                session = _new_http_session()
+                self._sessions[key] = session
+                while len(self._sessions) > 4:
+                    old_key = next(iter(self._sessions))
+                    if old_key == key:
+                        break
+                    old = self._sessions.pop(old_key, None)
+                    if old is not None:
+                        # Do not close a Session that another thread may still
+                        # be streaming through; retire it for shutdown.
+                        self._retired.append(old)
+            return session
+
+    def close(self):
+        with self._lock:
+            sessions = list(self._sessions.values()) + list(self._retired)
+            self._sessions.clear()
+            self._retired.clear()
+        for session in sessions:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+
+class _MediaCache:
+    """Bounded LRU cache of completed segment/range responses."""
+
+    def __init__(self, limit=_MEDIA_CACHE_BYTES,
+                 max_entries=_MEDIA_CACHE_MAX_ENTRIES):
+        self._limit = int(limit)
+        self._max_entries = int(max_entries)
+        self._size = 0
+        self._items = collections.OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                return None
+            self._items.move_to_end(key)
+            return item
+
+    def put(self, key, status, headers, body):
+        data = bytes(body)
+        if not data or len(data) > _MEDIA_CACHE_ENTRY_MAX or len(data) > self._limit:
+            return
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self._size -= len(old[2])
+            self._items[key] = (int(status), dict(headers or {}), data)
+            self._size += len(data)
+            while (self._size > self._limit
+                   or len(self._items) > self._max_entries) and self._items:
+                _old_key, old_item = self._items.popitem(last=False)
+                self._size -= len(old_item[2])
+
+    def clear(self):
+        with self._lock:
+            self._items.clear()
+            self._size = 0
+
+
+def _close_response(response):
+    if response is None:
+        return
+    try:
+        closer = getattr(response, 'close', None)
+        if callable(closer):
+            closer()
+    except Exception:
+        pass
+
+
+def _open_upstream(session, url, headers, *, range_header=''):
+    request_headers = {
+        str(key): value for key, value in (headers or {}).items()
+        if str(key).lower() != 'accept-encoding'
+    }
+    request_headers['Accept-Encoding'] = 'identity'
     if range_header:
         request_headers['Range'] = range_header
     current = str(url or '')
@@ -897,59 +1030,25 @@ def _open_upstream(url, headers, *, range_header=''):
     for _ in range(max_redirects + 1):
         safe_url = _public_https_url(current)
         if not safe_url:
-            try:
-                session.close()
-            except Exception:
-                pass
             raise ValueError('Unsafe media destination')
-        try:
-            response = session.get(
-                safe_url, headers=request_headers, stream=True,
-                allow_redirects=False, timeout=(10, 30),
-                **config.proxy_request_kwargs())
-        except Exception:
-            try:
-                session.close()
-            except Exception:
-                pass
-            raise
+        response = session.get(
+            safe_url, headers=request_headers, stream=True,
+            allow_redirects=False, timeout=(10, 30),
+            **config.proxy_request_kwargs())
         status = int(getattr(response, 'status_code', 0) or 0)
         if status not in (301, 302, 303, 307, 308):
             final_url = str(getattr(response, 'url', None) or safe_url)
             if not _public_https_url(final_url):
-                _close_pair(session, response)
+                _close_response(response)
                 raise ValueError('Unsafe media destination')
-            return session, response
+            return response
         location = _response_header(response, 'Location')
         referer = str(getattr(response, 'url', None) or safe_url)
-        try:
-            response.close()
-        except Exception:
-            pass
+        _close_response(response)
         if not location:
-            try:
-                session.close()
-            except Exception:
-                pass
             raise ValueError('Invalid media redirect')
         current = urljoin(referer, location)
-    try:
-        session.close()
-    except Exception:
-        pass
     raise ValueError('Too many media redirects')
-
-
-def _close_pair(session, response):
-    for target in (response, session):
-        if target is None:
-            continue
-        try:
-            closer = getattr(target, 'close', None)
-            if callable(closer):
-                closer()
-        except Exception:
-            pass
 
 
 def _response_header(response, name):
@@ -980,7 +1079,19 @@ def _binary_headers(response, kind):
         content_type = ('video/mp4' if kind == 'mp4'
                         else 'application/octet-stream')
     headers = {'Content-Type': content_type}
+    encoding = _safe_header_value(
+        _response_header(response, 'Content-Encoding')).strip().lower()
     for name in ('Content-Length', 'Content-Range', 'Accept-Ranges'):
+        if name == 'Content-Length':
+            if encoding and encoding != 'identity':
+                # requests decodes compressed bodies while Content-Length is
+                # the wire length; forwarding it would corrupt keep-alive.
+                continue
+            value = _safe_header_value(_response_header(response, name)).strip()
+            if not re.fullmatch(r'[0-9]{1,12}', value):
+                continue
+            headers[name] = value
+            continue
         value = _safe_header_value(_response_header(response, name))
         if value:
             headers[name] = value
@@ -993,6 +1104,18 @@ class WatchService:
     def __init__(self):
         self._lock = threading.Lock()
         self._sessions = collections.OrderedDict()
+        self._http_pool = _MediaHttpPool()
+        self._cache = _MediaCache()
+
+    def close(self):
+        try:
+            self._cache.clear()
+        except Exception:
+            pass
+        try:
+            self._http_pool.close()
+        except Exception:
+            pass
 
     # ── registry ──────────────────────────────────────────────────────
     def _store_session(self, session):
@@ -1074,7 +1197,25 @@ class WatchService:
         record = session.resolve(token)
         if record is None:
             raise MediaNotFound('Unknown media token')
-        return _fetch_media(session, record, range_header)
+        raw_range = range_header if isinstance(range_header, str) else ''
+        effective_range = ''
+        if (raw_range and record.get('kind') != 'hls'
+                and len(raw_range) <= 64 and _RANGE_RE.fullmatch(raw_range)):
+            effective_range = raw_range
+        # HLS manifests are refreshed upstream (live playlists and token
+        # re-registration); only binary segments/ranges are cached.
+        cacheable = record.get('kind') != 'hls'
+        cache_key = (sid, token, effective_range)
+        if cacheable:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                status, headers, body = cached
+                return MediaResponse(status, headers, iter([body]))
+        result = _fetch_media(
+            session, record, effective_range, self._http_pool)
+        if not cacheable:
+            return result
+        return _cache_media_response(self._cache, cache_key, result)
 
 
 def _sanitize_error(exc):
@@ -1212,7 +1353,42 @@ def _normalize_meta(meta, site_key, url):
     return result
 
 
-def _fetch_media(session, record, range_header=''):
+def _cache_media_response(cache, key, result):
+    if cache is None or result.status not in (200, 206):
+        return result
+    try:
+        declared = int(result.headers.get('Content-Length'))
+    except (TypeError, ValueError):
+        declared = None
+    if declared is not None and (
+            declared <= 0 or declared > _MEDIA_CACHE_ENTRY_MAX):
+        return result
+
+    def chunks():
+        parts = []
+        total = 0
+        try:
+            for chunk in result.chunks:
+                if not chunk:
+                    continue
+                if parts is not None:
+                    total += len(chunk)
+                    if total <= _MEDIA_CACHE_ENTRY_MAX:
+                        parts.append(chunk)
+                    else:
+                        parts = None
+                yield chunk
+            if (parts is not None and total > 0
+                    and (declared is None or declared == total)):
+                cache.put(key, result.status, result.headers, b''.join(parts))
+        finally:
+            result.close()
+
+    return MediaResponse(result.status, result.headers, chunks(),
+                         close=result.close)
+
+
+def _fetch_media(session, record, range_header, http_pool):
     url = str(record.get('url') or '')
     kind = record.get('kind') or 'binary'
     transform = record.get('transform') or ''
@@ -1225,20 +1401,23 @@ def _fetch_media(session, record, range_header=''):
             and len(range_header) <= 64 and _RANGE_RE.fullmatch(range_header)):
         range_value = range_header
 
+    proxy_kwargs = config.proxy_request_kwargs()
+    http_session = http_pool.get(proxy_kwargs)
     try:
-        http_session, response = _open_upstream(
-            url, headers, range_header=range_value)
+        response = _open_upstream(
+            http_session, url, headers, range_header=range_value)
     except Exception as exc:
         raise MediaUpstreamError(
             'Upstream media request failed: ' + type(exc).__name__) from None
 
     status = int(getattr(response, 'status_code', 0) or 0)
     if status not in (200, 206, 416):
-        _close_pair(http_session, response)
+        _close_response(response)
         raise MediaUpstreamError(f'Upstream media request failed (HTTP {status})')
     if status == 416:
         headers_out = _binary_headers(response, kind)
-        _close_pair(http_session, response)
+        headers_out['Content-Length'] = '0'
+        _close_response(response)
         return MediaResponse(416, headers_out, iter(()))
 
     if kind == 'hls':
@@ -1256,16 +1435,16 @@ def _fetch_media(session, record, range_header=''):
                 if len(payload) > _MAX_SEGMENT:
                     raise MediaUpstreamError('Upstream segment is too large')
         except MediaUpstreamError:
-            _close_pair(http_session, response)
+            _close_response(response)
             raise
         except Exception:
-            _close_pair(http_session, response)
+            _close_response(response)
             raise MediaUpstreamError('Upstream media stream failed') from None
         raw = bytes(payload)
         stripped = _strip_fake_header(raw)
         upstream_type = _safe_header_value(
             _response_header(response, 'Content-Type'))
-        _close_pair(http_session, response)
+        _close_response(response)
         if stripped:
             body = stripped
             content_type = 'video/mp2t'
@@ -1313,12 +1492,12 @@ def _relay_hls(registry, http_session, response, base_url, transform, extra):
                         if chunk:
                             yield chunk
                 finally:
-                    _close_pair(http_session, response)
+                    _close_response(response)
 
             status = response.status_code if response.status_code in (200, 206) else 200
             return MediaResponse(
                 status, headers_out, passthrough(),
-                close=lambda: _close_pair(http_session, response))
+                close=lambda: _close_response(response))
         chunks = bytearray(prefix)
         if not ended:
             for chunk in iterator_:
@@ -1328,12 +1507,12 @@ def _relay_hls(registry, http_session, response, base_url, transform, extra):
                 if len(chunks) > _MAX_MANIFEST:
                     raise MediaUpstreamError('HLS manifest is too large')
     except MediaUpstreamError:
-        _close_pair(http_session, response)
+        _close_response(response)
         raise
     except Exception:
-        _close_pair(http_session, response)
+        _close_response(response)
         raise MediaUpstreamError('Upstream media stream failed') from None
-    _close_pair(http_session, response)
+    _close_response(response)
 
     def register(absolute, child_kind):
         safe_url = _public_https_url(absolute)
@@ -1366,11 +1545,11 @@ def _stream_media_response(http_session, response, status, kind):
                 if chunk:
                     yield chunk
         finally:
-            _close_pair(http_session, response)
+            _close_response(response)
 
     return MediaResponse(
         status, headers, generator(),
-        close=lambda: _close_pair(http_session, response))
+        close=lambda: _close_response(response))
 
 
 __all__ = [

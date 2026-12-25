@@ -466,3 +466,37 @@ def test_staged_update_path_unfrozen_uses_tempdir(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, 'current_exe_name', lambda: 'UAV_Browser.exe')
     monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_dir))
     assert updater.staged_update_path() == str(tmp_dir / 'UAV_Browser.exe.new')
+
+def test_apply_update_and_restart_resets_pyinstaller_environment(monkeypatch, tmp_path):
+    exe = tmp_path / 'UAV_Browser.exe'
+    exe.write_bytes(b'old')
+    staged = tmp_path / 'UAV_Browser.exe.new'
+    staged.write_bytes(b'new')
+    monkeypatch.setattr(updater, 'is_frozen', lambda: True)
+    monkeypatch.setattr(updater.sys, 'executable', str(exe))
+    monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_path))
+    monkeypatch.setenv('_PYI_APPLICATION_HOME_DIR', str(tmp_path / '_MEI287002'))
+    monkeypatch.setenv('_PYI_PARENT_PROCESS_LEVEL', '1')
+    monkeypatch.setenv('_PYI_ARCHIVE_FILE', str(exe))
+    monkeypatch.setenv('_PYI_SPLASH_IPC', 'legacy')
+    monkeypatch.setenv('PYINSTALLER_RESET_ENVIRONMENT', '0')
+    monkeypatch.setenv('UAV_TEST_KEEP_ENV', 'keep-me')
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            captured['args'] = args
+            captured['kwargs'] = kwargs
+
+    monkeypatch.setattr(updater.subprocess, 'Popen', FakePopen)
+    assert updater.apply_update_and_restart(str(staged)) is True
+    env = captured['kwargs']['env']
+    assert env['PYINSTALLER_RESET_ENVIRONMENT'] == '1'
+    assert env['UAV_TEST_KEEP_ENV'] == 'keep-me'
+    assert not [key for key in env if key.upper().startswith('_PYI_')]
+    # The running process environment must not be mutated for unrelated work.
+    assert '_PYI_APPLICATION_HOME_DIR' in os.environ
+    bat = tmp_path / f'uav_update_{os.getpid()}.bat'
+    assert bat.exists()
+    text = bat.read_text(encoding='mbcs' if os.name == 'nt' else 'utf-8', errors='replace')
+    assert str(staged) in text and str(exe) in text

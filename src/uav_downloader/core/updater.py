@@ -367,6 +367,23 @@ def _bat_quote(path):
     return '"' + str(path).replace('"', '""').replace('%', '%%') + '"'
 
 
+def _restart_environment():
+    """Environment for launching the replacement exe as a fresh top-level app.
+
+    A frozen PyInstaller 6.10+ onefile app keeps private ``_PYI_*`` variables
+    that tell its bootloader to reuse the already-extracted ``_MEI*`` folder.
+    Passing them to the restarted exe makes it skip extraction and try to load
+    ``python312.dll`` from the old (already deleted) temp folder.  Clear them
+    and ask PyInstaller to reset its environment instead.
+    """
+    env = dict(os.environ)
+    for key in list(env):
+        if str(key).upper().startswith('_PYI_'):
+            env.pop(key, None)
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    return env
+
+
 def apply_update_and_restart(new_exe_path):
     if not is_frozen():
         return False
@@ -398,7 +415,7 @@ del "%~f0" >nul 2>&1
             getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
         )
         subprocess.Popen(['cmd', '/c', bat], creationflags=flags,
-                         close_fds=True)
+                         close_fds=True, env=_restart_environment())
         return True
     except Exception:
         return False

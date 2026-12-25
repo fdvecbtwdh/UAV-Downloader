@@ -201,6 +201,19 @@ HTML = r'''<!doctype html>
 <div id="watchTags" class="chips watch-tags" role="group" aria-label="Tags" data-i18n-aria-label="watchTagsLabel"></div>
 </div>
 </div>
+<section class="watch-uploader-panel" id="watchUploaderSection" hidden>
+<button type="button" class="watch-uploader-head" id="watchUploaderToggle" aria-expanded="false" aria-controls="watchUploaderBody">
+<span class="watch-uploader-heading">
+<span class="watch-uploader-label" data-i18n="watchUploaderLabel">Uploader</span>
+<span class="watch-uploader-name" id="watchUploaderName"></span>
+<span class="watch-uploader-count" id="watchUploaderCount"></span>
+</span>
+<span class="watch-uploader-arrow" aria-hidden="true">▾</span>
+</button>
+<div class="watch-uploader-body" id="watchUploaderBody" hidden>
+<div class="watch-uploader-list" id="watchUploaderList" role="region" aria-label="Uploader videos" data-i18n-aria-label="watchUploaderVideosLabel"></div>
+</div>
+</section>
 <section class="watch-related" id="watchRelatedSection" hidden>
 <h2 class="panel-title" data-i18n="watchRelated">Related videos</h2>
 <div id="watchRelated" class="video-grid watch-related-grid" role="region" aria-label="Related videos" data-i18n-aria-label="watchRelated"></div>
@@ -713,6 +726,8 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .watch-player-wrap{background:#000;position:relative}
 .watch-player{width:100%;aspect-ratio:16/9;background:#000}
 #watchPlayer .art-video-player{width:100%;height:100%;aspect-ratio:16/9}
+#watchPlayer .art-video-player{-webkit-touch-callout:none}
+.watch-speed-badge{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:85;display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:.85rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;pointer-events:none}
 .watch-source-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;background:var(--panel);border-top:1px solid var(--border)}
 .watch-source-row label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
 .watch-source-row select{width:auto;min-width:150px}
@@ -732,6 +747,23 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .watch-tags:empty{display:none}
 .watch-tags .chip{font-size:.82rem;padding:5px 11px}
 .watch-tags button.chip{cursor:pointer}
+.watch-uploader-panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.watch-uploader-head{display:flex;align-items:center;gap:12px;width:100%;padding:12px 16px;background:var(--strip-bg);border:0;border-radius:0;text-align:left;color:var(--text);cursor:pointer}
+.watch-uploader-head:hover{background:var(--card-hover)}
+.watch-uploader-heading{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.watch-uploader-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.watch-uploader-name{font-size:.98rem;font-weight:750;overflow-wrap:anywhere}
+.watch-uploader-count{font-size:.8rem;color:var(--muted)}
+.watch-uploader-arrow{flex:0 0 auto;font-size:1rem;line-height:1;color:var(--muted);transition:transform .15s}
+.watch-uploader-panel.expanded .watch-uploader-arrow{transform:rotate(180deg)}
+.watch-uploader-body{padding:12px;border-top:1px solid var(--border)}
+.watch-uploader-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;max-height:520px;overflow:auto;padding-right:2px}
+.watch-uploader-card{display:flex;flex-direction:column;min-width:0;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.watch-uploader-card.current{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.watch-uploader-card .thumb{cursor:pointer;border-radius:0}
+.watch-uploader-card .duration{z-index:2}
+.watch-uploader-playing{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:var(--overlay-bg);color:var(--overlay-ink);font-size:.78rem;font-weight:700;pointer-events:none}
+.watch-uploader-title{margin:0;padding:9px 10px 10px;font-size:.88rem;line-height:1.35;font-weight:650;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;min-height:2.7em}
 .watch-related{display:flex;flex-direction:column;gap:12px}
 .watch-related-card .video-title{min-height:auto;cursor:pointer}
 .watcher-view{display:flex;flex-direction:column;gap:16px}
@@ -852,6 +884,13 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   .watch-title{font-size:1.1rem}
   .watch-info{padding:12px}
   .watch-source-row{padding:10px 12px}
+  .watch-uploader-head{padding:11px 12px}
+  .watch-uploader-body{padding:10px}
+  .watch-uploader-list{display:flex;flex-direction:column;gap:8px;max-height:58vh;max-height:58dvh;padding-right:0}
+  .watch-uploader-card{flex-direction:row;align-items:stretch;border-radius:10px}
+  .watch-uploader-card .thumb{flex:0 0 42%;width:42%;max-width:170px}
+  .watch-uploader-title{padding:8px 10px;font-size:.85rem;min-height:0;align-self:center}
+  .watch-uploader-playing{font-size:.7rem}
   html:not([data-ui-mode="lite"]) .selection-bar.has-selection{bottom:calc(58px + env(safe-area-inset-bottom))}
   .watcher-targets{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
   .watcher-actions button{flex:1 1 auto}
@@ -988,6 +1027,10 @@ const I18N = {
     "watchShowMore": "Show more", "watchShowLess": "Show less", "watchDescription": "Description",
     "watchGenresLabel": "Genres", "watchTagsLabel": "Tags", "watchPlaybackFailed": "Playback failed. Try another source or line.",
     "hlsLoadFailed": "Could not load the video player.",
+    "watchSpeedBoost": "3× speed",
+    "watchUploaderLabel": "Uploader", "watchUploaderVideosLabel": "Uploader videos",
+    "watchUploaderCount": "{n} videos", "watchUploaderCountPartial": "Showing {shown} of {total}",
+    "watchUploaderPlaying": "▶ Now playing",
     "browseHome": "Home", "browseTagSearchPlaceholder": "Search tags…", "browseTagEmpty": "No matching tags.",
     "filterGenre": "Type", "filterSort": "Sort", "filterDate": "Release date", "filterDuration": "Duration",
     "filterTags": "Tags", "filterHotTime": "Hot time", "filterCategory": "Category", "filterAny": "Any",
@@ -1133,6 +1176,10 @@ const I18N = {
     "watchShowMore": "展开更多", "watchShowLess": "收起", "watchDescription": "简介",
     "watchGenresLabel": "类型", "watchTagsLabel": "标签", "watchPlaybackFailed": "播放失败，请尝试切换清晰度或线路。",
     "hlsLoadFailed": "无法加载视频播放器。",
+    "watchSpeedBoost": "3× 倍速播放中",
+    "watchUploaderLabel": "作者", "watchUploaderVideosLabel": "作者视频",
+    "watchUploaderCount": "{n} 部视频", "watchUploaderCountPartial": "显示 {shown} / 共 {total} 部",
+    "watchUploaderPlaying": "▶ 正在播放",
     "browseHome": "首页", "browseTagSearchPlaceholder": "搜索标签…", "browseTagEmpty": "没有匹配的标签。",
     "filterGenre": "类型", "filterSort": "排序方式", "filterDate": "发布日期", "filterDuration": "时长",
     "filterTags": "标签", "filterHotTime": "热门时间", "filterCategory": "分类", "filterAny": "全部",
@@ -1328,6 +1375,7 @@ const state = {
   watchHlsPromise: null,
   watchCoverUrl: null,
   watchSite: "",
+  watchUploaderExpanded: null,
   watcherCatalog: null,
   watcherCatalogLang: "",
   watcherState: null,
@@ -4572,6 +4620,24 @@ function syncWatchDescToggle() {
   toggle.textContent = t(expanded ? "watchShowLess" : "watchShowMore");
 }
 
+function fillWatchTerms(container, values, className) {
+  const frag = document.createDocumentFragment();
+  const seen = new Set();
+  for (const raw of values) {
+    if (typeof raw !== "string") continue;
+    const term = raw.trim();
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    const btn = el("button", "chip " + className, term);
+    btn.type = "button";
+    btn.addEventListener("click", () => { searchWatchTerm(term); });
+    frag.append(btn);
+  }
+  const hasTerms = frag.childNodes.length > 0;
+  container.replaceChildren(frag);
+  return hasTerms;
+}
+
 function renderWatch(data) {
   const item = data && typeof data === "object" ? data : {};
   setText($("watchTitle"), String(item.title || item.url || ""));
@@ -4588,25 +4654,9 @@ function renderWatch(data) {
   setText($("watchLikeBadge"), likes ? t("watchLikes", {n: likes}) : "");
   $("watchLikeBadge").hidden = !likes;
 
-  function fillTerms(container, values, className) {
-    const frag = document.createDocumentFragment();
-    const seen = new Set();
-    for (const raw of values) {
-      if (typeof raw !== "string") continue;
-      const term = raw.trim();
-      if (!term || seen.has(term)) continue;
-      seen.add(term);
-      const btn = el("button", "chip " + className, term);
-      btn.type = "button";
-      btn.addEventListener("click", () => { searchWatchTerm(term); });
-      frag.append(btn);
-    }
-    container.replaceChildren(frag);
-    return frag.childNodes.length > 0;
-  }
-  const hasGenres = fillTerms($("watchGenres"), Array.isArray(item.genres) ? item.genres : [], "watch-genre");
+  const hasGenres = fillWatchTerms($("watchGenres"), Array.isArray(item.genres) ? item.genres : [], "watch-genre");
   $("watchGenreRow").hidden = !hasGenres;
-  const hasTags = fillTerms($("watchTags"), Array.isArray(item.tags) ? item.tags : [], "watch-tag");
+  const hasTags = fillWatchTerms($("watchTags"), Array.isArray(item.tags) ? item.tags : [], "watch-tag");
   $("watchTagRow").hidden = !hasTags;
 
   const description = typeof item.description === "string" ? item.description : "";
@@ -4635,6 +4685,7 @@ function renderWatch(data) {
   sourceSelect.value = "0";
   $("watchSourceRow").hidden = true;
   renderWatchRelated(item);
+  renderWatchUploader(item);
 }
 
 function renderWatchRelated(data) {
@@ -4667,6 +4718,243 @@ function renderWatchRelated(data) {
   const hasRelated = frag.childNodes.length > 0;
   $("watchRelatedSection").hidden = !hasRelated;
   $("watchRelated").replaceChildren(frag);
+}
+
+function watchUploaderDefaultExpanded() {
+  try {
+    return !(window.matchMedia && window.matchMedia("(max-width: 700px)").matches);
+  } catch (_error) {
+    return true;
+  }
+}
+
+function setWatchUploaderExpanded(expanded) {
+  const section = $("watchUploaderSection");
+  const toggle = $("watchUploaderToggle");
+  const body = $("watchUploaderBody");
+  if (!section || !toggle || !body) return;
+  state.watchUploaderExpanded = !!expanded;
+  toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  body.hidden = !expanded;
+  section.classList.toggle("expanded", !!expanded);
+}
+
+function renderWatchUploader(item) {
+  const section = $("watchUploaderSection");
+  const list = $("watchUploaderList");
+  if (!section || !list) return;
+  const data = item && item.uploader_videos && typeof item.uploader_videos === "object" ? item.uploader_videos : {};
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const entries = [];
+  const seen = new Set();
+  for (const entry of rawItems) {
+    if (!entry || typeof entry.url !== "string" || !entry.url || seen.has(entry.url)) continue;
+    seen.add(entry.url);
+    entries.push(entry);
+  }
+  const name = typeof data.name === "string" ? data.name.trim() : "";
+  if (!entries.length || !name) {
+    section.hidden = true;
+    list.replaceChildren();
+    setText($("watchUploaderName"), "");
+    setText($("watchUploaderCount"), "");
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const entry of entries) {
+    const current = entry.url === item.url;
+    const card = el("article", "watch-uploader-card" + (current ? " current" : ""));
+    const thumb = buildThumbBox("watch-uploader-thumb");
+    if (entry.duration) thumb.box.append(el("span", "duration", String(entry.duration)));
+    if (current) thumb.box.append(el("span", "watch-uploader-playing", t("watchUploaderPlaying")));
+    const title = el("h3", "watch-uploader-title", String(entry.title || entry.url));
+    const open = () => {
+      openWatch(entry.url, {
+        video: {url: entry.url, title: entry.title || "", thumbnail: entry.thumbnail || "", duration: entry.duration || ""},
+        site: item.site || ""
+      });
+    };
+    thumb.box.addEventListener("click", open);
+    title.addEventListener("click", open);
+    card.append(thumb.box, title);
+    if (typeof entry.thumbnail === "string" && entry.thumbnail) {
+      state.thumbInfo.set(thumb.img, {url: entry.thumbnail, site: item.site || "", gen: state.generation});
+      if (state.thumbObserver) state.thumbObserver.observe(thumb.img);
+      else enqueueThumb(entry.thumbnail, item.site || "", thumb.img, state.generation, 1);
+    } else {
+      markThumbFailed(thumb.img);
+    }
+    frag.append(card);
+  }
+  list.replaceChildren(frag);
+  setText($("watchUploaderName"), name);
+  const totalRaw = Number(data.total);
+  const total = Number.isFinite(totalRaw) && totalRaw > entries.length ? Math.floor(totalRaw) : entries.length;
+  setText($("watchUploaderCount"), total > entries.length
+    ? t("watchUploaderCountPartial", {shown: entries.length, total})
+    : t("watchUploaderCount", {n: entries.length}));
+  section.hidden = false;
+  if (state.watchUploaderExpanded === null || state.watchUploaderExpanded === undefined) {
+    state.watchUploaderExpanded = watchUploaderDefaultExpanded();
+  }
+  setWatchUploaderExpanded(state.watchUploaderExpanded);
+}
+
+const WATCH_LONG_PRESS_DELAY_MS = 350;
+const WATCH_LONG_PRESS_MOVE_TOLERANCE = 12;
+const WATCH_LONG_PRESS_SPEED = 3;
+
+function setupWatchLongPressSpeed(art) {
+  const video = art && art.video;
+  const player = art && art.template && art.template.$player;
+  if (!video || !player) return;
+  const badge = el("div", "watch-speed-badge");
+  badge.hidden = true;
+  badge.setAttribute("role", "status");
+  badge.setAttribute("aria-live", "polite");
+  player.append(badge);
+  let pressTimer = null;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let boosted = false;
+  let previousRate = 1;
+  let suppressClick = false;
+  let touchMoveBound = false;
+
+  const clearPressTimer = () => {
+    if (pressTimer !== null) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  };
+
+  const onTouchMove = (event) => {
+    if (pointerId === null) return;
+    if (pressTimer === null && !boosted) return;
+    event.stopPropagation();
+    if (boosted) event.preventDefault();
+  };
+
+  const bindTouchMove = () => {
+    if (touchMoveBound) return;
+    touchMoveBound = true;
+    player.addEventListener("touchmove", onTouchMove, {capture: true, passive: false});
+  };
+
+  const unbindTouchMove = () => {
+    if (!touchMoveBound) return;
+    touchMoveBound = false;
+    player.removeEventListener("touchmove", onTouchMove, true);
+  };
+
+  const endBoost = () => {
+    clearPressTimer();
+    pointerId = null;
+    unbindTouchMove();
+    if (!boosted) return;
+    boosted = false;
+    badge.hidden = true;
+    try { video.playbackRate = previousRate; } catch (_error) {}
+  };
+
+  const beginBoost = () => {
+    pressTimer = null;
+    if (boosted) return;
+    if (video.paused || video.ended) { endBoost(); return; }
+    const rate = Number(video.playbackRate);
+    previousRate = Number.isFinite(rate) && rate > 0 ? rate : 1;
+    boosted = true;
+    suppressClick = true;
+    badge.textContent = t("watchSpeedBoost");
+    badge.hidden = false;
+    try { video.playbackRate = WATCH_LONG_PRESS_SPEED; } catch (_error) {}
+  };
+
+  const onPointerDown = (event) => {
+    if (event.target !== video) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (pointerId !== null) return;
+    suppressClick = false;
+    if (video.paused || video.ended) return;
+    pointerId = event.pointerId;
+    startX = event.clientX;
+    startY = event.clientY;
+    clearPressTimer();
+    bindTouchMove();
+    pressTimer = setTimeout(beginBoost, WATCH_LONG_PRESS_DELAY_MS);
+  };
+
+  const onPointerMove = (event) => {
+    if (pointerId === null || event.pointerId !== pointerId || boosted) return;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (dx * dx + dy * dy > WATCH_LONG_PRESS_MOVE_TOLERANCE * WATCH_LONG_PRESS_MOVE_TOLERANCE) {
+      clearPressTimer();
+      pointerId = null;
+      unbindTouchMove();
+    }
+  };
+
+  const onPointerEnd = (event) => {
+    if (pointerId === null || event.pointerId !== pointerId) return;
+    endBoost();
+  };
+
+  const onTouchEnd = (event) => {
+    if (pointerId === null) return;
+    if (event.touches && event.touches.length > 0) return;
+    endBoost();
+  };
+
+  const onContextMenu = (event) => {
+    if (!boosted && pressTimer === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const onClickCapture = (event) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const onVideoStop = () => { endBoost(); };
+
+  player.addEventListener("pointerdown", onPointerDown);
+  player.addEventListener("pointermove", onPointerMove);
+  player.addEventListener("pointerleave", onPointerEnd);
+  player.addEventListener("contextmenu", onContextMenu, true);
+  player.addEventListener("click", onClickCapture, true);
+  window.addEventListener("pointerup", onPointerEnd, true);
+  window.addEventListener("pointercancel", onPointerEnd, true);
+  window.addEventListener("touchend", onTouchEnd, true);
+  window.addEventListener("touchcancel", onTouchEnd, true);
+  window.addEventListener("blur", onVideoStop);
+  video.addEventListener("pause", onVideoStop);
+  video.addEventListener("ended", onVideoStop);
+  document.addEventListener("visibilitychange", onVideoStop);
+
+  const cleanup = () => {
+    endBoost();
+    player.removeEventListener("pointerdown", onPointerDown);
+    player.removeEventListener("pointermove", onPointerMove);
+    player.removeEventListener("pointerleave", onPointerEnd);
+    player.removeEventListener("touchmove", onTouchMove, true);
+    player.removeEventListener("contextmenu", onContextMenu, true);
+    player.removeEventListener("click", onClickCapture, true);
+    window.removeEventListener("pointerup", onPointerEnd, true);
+    window.removeEventListener("pointercancel", onPointerEnd, true);
+    window.removeEventListener("touchend", onTouchEnd, true);
+    window.removeEventListener("touchcancel", onTouchEnd, true);
+    window.removeEventListener("blur", onVideoStop);
+    video.removeEventListener("pause", onVideoStop);
+    video.removeEventListener("ended", onVideoStop);
+    document.removeEventListener("visibilitychange", onVideoStop);
+    if (badge.parentNode) badge.parentNode.removeChild(badge);
+  };
+  if (typeof art.on === "function") art.on("destroy", cleanup);
 }
 
 async function playWatchSource(index) {
@@ -4762,6 +5050,7 @@ async function playWatchSource(index) {
   try {
     const art = new Artplayer(options);
     state.watchArt = art;
+    setupWatchLongPressSpeed(art);
     art.on("error", () => {
       if (stale()) return;
       renderStatus($("watchStatus"), {key: "watchPlaybackFailed"});
@@ -4802,6 +5091,12 @@ async function openWatch(url, meta) {
   $("watchSourceRow").hidden = true;
   $("watchRelated").replaceChildren();
   $("watchRelatedSection").hidden = true;
+  $("watchUploaderList").replaceChildren();
+  setText($("watchUploaderName"), "");
+  setText($("watchUploaderCount"), "");
+  setWatchUploaderExpanded(false);
+  $("watchUploaderSection").hidden = true;
+  state.watchUploaderExpanded = null;
   $("watchOpenSource").disabled = true;
   $("watchDownload").disabled = true;
   try {
@@ -5523,6 +5818,9 @@ function bindEvents() {
     if (!panel) return;
     panel.classList.toggle("expanded");
     syncWatchDescToggle();
+  });
+  $("watchUploaderToggle").addEventListener("click", () => {
+    setWatchUploaderExpanded(!state.watchUploaderExpanded);
   });
   $("saveDest").addEventListener("click", () => savePref("dest", $("prefDest").value.trim()));
   $("prefResolution").addEventListener("change", () => savePref("resolution", $("prefResolution").value));

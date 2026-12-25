@@ -17,6 +17,7 @@ import html
 import re
 import secrets
 import threading
+import time
 from http.cookiejar import DefaultCookiePolicy
 
 
@@ -27,7 +28,7 @@ class _NoCookiePolicy(DefaultCookiePolicy):
     def return_ok(self, cookie, request):
         return False
 from datetime import date
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -66,6 +67,12 @@ _MAX_TOKENS_PER_SESSION = 30000
 _MAX_SOURCES = 8
 _MAX_RELATED = 12
 _MAX_TAGS = 30
+_MAX_UPLOADER_VIDEOS = 120
+_MAX_UPLOADER_PAGES = 2
+_UPLOADER_CACHE_TTL = 300
+_UPLOADER_CACHE_MAX = 32
+_uploader_cache = collections.OrderedDict()
+_uploader_cache_lock = threading.Lock()
 _MAX_MANIFEST = 4 * 1024 * 1024
 _MAX_SEGMENT = 64 * 1024 * 1024
 _MEDIA_CACHE_BYTES = 96 * 1024 * 1024
@@ -262,6 +269,42 @@ def _related_items(items, url):
     return result
 
 
+def _normalize_uploader_videos(value, base_url, fallback_name=''):
+    empty = {'name': '', 'total': 0, 'items': []}
+    if not isinstance(value, dict):
+        return empty
+    name = _clean(value.get('name'), 120) or _clean(fallback_name, 120)
+    raw_total = value.get('total')
+    total = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > 0 else 0
+    items = []
+    seen = set()
+    raw_items = value.get('items')
+    if isinstance(raw_items, (list, tuple)):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            item_url = _abs_url(base_url, item.get('url'))
+            if not item_url or item_url in seen or site_key_for_url(item_url) is None:
+                continue
+            seen.add(item_url)
+            thumbnail = _abs_url(base_url, item.get('thumbnail'))
+            if thumbnail and not _public_https_url(thumbnail):
+                thumbnail = ''
+            items.append({
+                'url': item_url,
+                'title': _clean(item.get('title'), 300) or item_url,
+                'thumbnail': thumbnail,
+                'duration': _clean(item.get('duration'), 24),
+            })
+            if len(items) >= _MAX_UPLOADER_VIDEOS:
+                break
+    if not items or not name:
+        return empty
+    if total < len(items):
+        total = len(items)
+    return {'name': name, 'total': total, 'items': items}
+
+
 def _meta(site_key, url):
     return {
         'url': url,
@@ -276,12 +319,115 @@ def _meta(site_key, url):
         'uploader': '',
         'genres': [],
         'tags': [],
+        'uploader_videos': {'name': '', 'total': 0, 'items': []},
         'sources': [],
         'related': [],
     }
 
 
 # ── Hanime1 ──────────────────────────────────────────────────────────────
+def _hanime1_tag_term(anchor):
+    """Return the searchable Hanime1 tag name, not its rendered count text."""
+    href = anchor.get('href') if anchor is not None else ''
+    if href:
+        try:
+            query = urlsplit(str(href)).query
+        except ValueError:
+            query = ''
+        for key, value in parse_qsl(query, keep_blank_values=False):
+            if key in ('tags[]', 'query'):
+                term = _clean(value, 120).lstrip('#').strip()
+                if term:
+                    return term
+    text = _clean(anchor.get_text(' ', strip=True) if anchor is not None else '', 120)
+    text = text.lstrip('#').strip()
+    return re.sub(r'\s*[（(]\d+[)）]\s*$', '', text).strip()
+
+
+def _hanime1_uploader_url(raw, base_url):
+    value = _abs_url(base_url, raw)
+    if not value:
+        return ''
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+        host = (parsed.hostname or '').lower()
+    except ValueError:
+        return ''
+    if (parsed.scheme.lower() != 'https'
+            or host not in {'hanime1.me', 'www.hanime1.me'}
+            or port not in (None, 443)
+            or parsed.username is not None or parsed.password is not None):
+        return ''
+    match = re.fullmatch(r'/user/(\d+)(?:/uploaded)?/?', parsed.path)
+    if not match:
+        return ''
+    return f'{hanime_mod.HANIME1_ROOT}/user/{match.group(1)}/uploaded'
+
+
+def _hanime1_uploader_videos(soup, page_url, fallback_name=''):
+    info = {'name': '', 'total': 0, 'url': '', 'items': []}
+    playlist = soup.select_one('.video-playlist-wrapper')
+    if playlist is None:
+        return info
+    top = playlist.select_one('.video-playlist-top')
+    if top is not None:
+        user_link = top.select_one('a[href*="/user/"]')
+        if user_link is not None:
+            info['name'] = _clean(user_link.get_text(' ', strip=True), 120)
+        total_match = re.search(r'([\d,]+)\s*部影片', top.get_text(' ', strip=True))
+        if total_match:
+            try:
+                info['total'] = int(total_match.group(1).replace(',', ''))
+            except ValueError:
+                info['total'] = 0
+    link = (playlist.select_one('#playlist-footer[href]')
+            or playlist.select_one('a[href*="/user/"][href*="uploaded"]')
+            or playlist.select_one('a[href*="/user/"]'))
+    if link is not None:
+        info['url'] = _hanime1_uploader_url(link.get('href'), page_url)
+    items = []
+    seen = set()
+    for card in playlist.select('.playlist-video-card'):
+        anchor = (card.select_one('h4.video-title a[href]')
+                  or card.select_one('a[href*="/watch?v="]'))
+        if anchor is None:
+            continue
+        item_url = _abs_url(page_url, anchor.get('href'))
+        video_id = hanime_mod.SiteHanime1.validate_url(item_url)
+        if not video_id:
+            continue
+        item_url = f'{hanime_mod.HANIME1_ROOT}/watch?v={video_id}'
+        if item_url in seen:
+            continue
+        seen.add(item_url)
+        title_el = card.select_one('h4.video-title') or card.select_one('.video-title')
+        image = card.select_one('img.main-thumb, img[data-src], img[src]')
+        thumb_raw = (image.get('data-src') or image.get('src') or '') if image else ''
+        thumbnail = _abs_url(page_url, thumb_raw)
+        if thumbnail and not _public_https_url(thumbnail):
+            thumbnail = ''
+        duration_el = card.select_one('.duration')
+        items.append({
+            'url': item_url,
+            'title': _clean(title_el.get_text(' ', strip=True), 300) if title_el else '',
+            'thumbnail': thumbnail,
+            'duration': _clean(duration_el.get_text(' ', strip=True), 24) if duration_el else '',
+        })
+        if len(items) >= _MAX_UPLOADER_VIDEOS:
+            break
+    info['items'] = items
+    if not info['name']:
+        info['name'] = _clean(fallback_name, 120)
+    if not info['total'] and items:
+        info['total'] = len(items)
+    if not items:
+        info['name'] = ''
+        info['total'] = 0
+        info['url'] = ''
+    return info
+
+
 def _parse_hanime1_page(content, url):
     meta = _meta('hanime1', url)
     soup = BeautifulSoup(content, 'html.parser')
@@ -334,10 +480,11 @@ def _parse_hanime1_page(content, url):
     wrapper = soup.select_one('.video-tags-wrapper')
     if wrapper is not None:
         for anchor in wrapper.select('.single-video-tag a[href], a[href]'):
-            raw = _clean(anchor.get_text(' ', strip=True), 120).lstrip('#').strip()
-            if raw and raw.casefold() not in {'add', 'remove'} and raw not in tags:
-                tags.append(raw)
+            term = _hanime1_tag_term(anchor)
+            if term and term.casefold() not in {'add', 'remove'} and term not in tags:
+                tags.append(term)
     meta['tags'] = tags[:_MAX_TAGS]
+    meta['uploader_videos'] = _hanime1_uploader_videos(soup, url, meta['uploader'])
 
     caption = soup.select_one('.video-caption-text')
     if caption is not None:
@@ -369,6 +516,8 @@ def _parse_hanime1_page(content, url):
     related = []
     seen = set()
     for card in soup.select('.video-item-container'):
+        if 'playlist-video-card' in (card.get('class') or []):
+            continue
         anchor = (card.select_one('h4.video-title a[href]')
                   or card.select_one('a.video-link[href]')
                   or card.select_one('a[href]'))
@@ -401,6 +550,90 @@ def _parse_hanime1_page(content, url):
             break
     meta['related'] = _related_items(related, url)
     return meta, raw_sources
+
+
+def _cached_uploader_videos(url):
+    now = time.monotonic()
+    with _uploader_cache_lock:
+        entry = _uploader_cache.get(url)
+        if entry is None:
+            return None
+        expires, items = entry
+        if expires <= now:
+            _uploader_cache.pop(url, None)
+            return None
+        _uploader_cache.move_to_end(url)
+        return list(items)
+
+
+def _store_uploader_videos(url, items):
+    if not url or not items:
+        return
+    with _uploader_cache_lock:
+        _uploader_cache[url] = (time.monotonic() + _UPLOADER_CACHE_TTL, list(items))
+        _uploader_cache.move_to_end(url)
+        while len(_uploader_cache) > _UPLOADER_CACHE_MAX:
+            _uploader_cache.popitem(last=False)
+
+
+def _fetch_hanime1_uploader_videos(scraper, info):
+    """Best-effort full uploader list; keeps the in-page playlist as fallback."""
+    if not isinstance(info, dict):
+        return info
+    url = info.get('url') or ''
+    items = info.get('items') if isinstance(info.get('items'), list) else []
+    total = info.get('total') if isinstance(info.get('total'), int) else 0
+    target = min(total if total > 0 else _MAX_UPLOADER_VIDEOS, _MAX_UPLOADER_VIDEOS)
+    if not url or len(items) >= target:
+        return info
+    cached = _cached_uploader_videos(url)
+    if cached:
+        if len(cached) > len(items):
+            info['items'] = cached[:target]
+        return info
+    collected = []
+    seen = set()
+    for page in range(1, _MAX_UPLOADER_PAGES + 1):
+        if len(collected) >= target:
+            break
+        page_url = url if page == 1 else f'{url}?page={page}'
+        try:
+            response = hanime_mod._request(scraper, page_url, timeout=20)
+            if int(getattr(response, 'status_code', 0) or 0) != 200:
+                break
+            page_items = hanime_mod._parse_videos(
+                BeautifulSoup(getattr(response, 'content', b'') or b'', 'html.parser'))
+        except Exception:
+            break
+        if not page_items:
+            break
+        added = 0
+        for entry in page_items:
+            item_url = entry.get('url') if isinstance(entry, dict) else ''
+            if not isinstance(item_url, str) or not item_url or item_url in seen:
+                continue
+            if hanime_mod.SiteHanime1.validate_url(item_url) is None:
+                continue
+            seen.add(item_url)
+            thumbnail = entry.get('thumbnail') if isinstance(entry.get('thumbnail'), str) else ''
+            if thumbnail and not _public_https_url(thumbnail):
+                thumbnail = ''
+            collected.append({
+                'url': item_url,
+                'title': _clean(entry.get('title'), 300),
+                'thumbnail': thumbnail,
+                'duration': _clean(entry.get('duration'), 24),
+            })
+            added += 1
+            if len(collected) >= target:
+                break
+        if not added:
+            break
+    if collected and len(collected) >= len(items):
+        info['items'] = collected
+        if len(collected) >= target:
+            _store_uploader_videos(url, collected)
+    return info
 
 
 # ── JableTV ──────────────────────────────────────────────────────────────
@@ -1236,11 +1469,13 @@ def _collect_watch(site_key, url):
         with hanime_mod._make_scraper() as scraper:
             hanime_mod._prime_session(scraper)
             response = hanime_mod._request(scraper, url)
-        status = int(getattr(response, 'status_code', 0) or 0)
-        if status != 200:
-            raise WatchError(f'Hanime1 page failed (HTTP {status})')
-        content = getattr(response, 'content', b'') or ''
-        meta, sources = _parse_hanime1_page(content, url)
+            status = int(getattr(response, 'status_code', 0) or 0)
+            if status != 200:
+                raise WatchError(f'Hanime1 page failed (HTTP {status})')
+            content = getattr(response, 'content', b'') or ''
+            meta, sources = _parse_hanime1_page(content, url)
+            meta['uploader_videos'] = _fetch_hanime1_uploader_videos(
+                scraper, meta.get('uploader_videos'))
         return meta, (lambda _target: {'Referer': url}), sources
 
     if site_key == 'jable':
@@ -1349,6 +1584,8 @@ def _normalize_meta(meta, site_key, url):
         result[field] = _clean(source.get(field), limit)
     result['genres'] = _string_list(source.get('genres'))
     result['tags'] = _string_list(source.get('tags'))
+    result['uploader_videos'] = _normalize_uploader_videos(
+        source.get('uploader_videos'), result['url'], result['uploader'])
     result['related'] = _related_items(source.get('related'), result['url'])
     return result
 

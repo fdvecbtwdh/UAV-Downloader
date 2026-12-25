@@ -81,10 +81,29 @@ HANIME_HTML = '''<html><head>
 </div></div>
 <button class="video-like-btn"><i>thumb_up</i>100% (33)</button>
 <div class="video-details-wrapper video-tags-wrapper">
-<div class="single-video-tag"><a href="https://hanime1.me/search?query=x"><span>#</span> 原神</a></div>
-<div class="single-video-tag"><a href="https://hanime1.me/search?tags[]=4K">4K <span>(1)</span></a></div>
+<div class="single-video-tag"><a href="https://hanime1.me/search?query=%E5%8E%9F%E7%A5%9E"><span>#</span> 原神</a></div>
+<div class="single-video-tag"><a href="https://hanime1.me/search?tags%5B%5D=4K">4K <span>(1)</span></a></div>
+<div class="single-video-tag"><a href="#">Fallback Tag (7)</a></div>
+<div class="single-video-tag"><a>add</a></div>
 </div>
 <div class="video-details-wrapper"><div class="video-caption-text">Caption desc</div></div>
+<div class="video-playlist-wrapper" id="video-playlist-wrapper">
+<div class="single-icon-wrapper video-playlist-top" id="playlist-top-block">
+<h4><span>社團</span><a href="https://hanime1.me/user/777/uploaded">UploaderX</a></h4>
+<div><a href="https://hanime1.me/user/777">UploaderX</a><span>•</span><span>2 部影片</span></div>
+</div>
+<div class="playlist-scroll-node hover-video-playlist mobile-open" id="playlist-scroll">
+<div class="playlist-video-card video-item-container">
+<div><a href="https://hanime1.me/watch?v=409901"><img class="main-thumb" src="https://img.example/a.jpg"><div class="duration">08:07</div></a></div>
+<div><h4 class="video-title"><a href="https://hanime1.me/watch?v=409901">First</a></h4></div>
+</div>
+<div class="playlist-video-card video-item-container">
+<div><a href="https://hanime1.me/watch?v=2"><img class="main-thumb" src="https://img.example/2l.jpg"><div class="duration">06:47</div></a></div>
+<div><h4 class="video-title"><a href="https://hanime1.me/watch?v=2">Rel Title</a></h4></div>
+</div>
+</div>
+<a class="mobile-open" id="playlist-footer" href="https://hanime1.me/user/777/uploaded">更多 UploaderX 的影片</a>
+</div>
 <video><source size="720" src="https://cdn.example/1-720p.mp4?secure=a"></video>
 <video><source size="1080" src="https://cdn.example/1-1080p.mp4?secure=b"></video>
 <div class="video-item-container"><h4 class="video-title"><a href="https://hanime1.me/watch?v=2">Rel Title</a></h4><img class="main-thumb" src="https://img.example/2l.jpg"><div class="duration">06:47</div><div class="meta-author"><a href="#">Author2</a></div></div>
@@ -103,7 +122,18 @@ def test_parse_hanime1_page_fields_and_sources():
     assert meta['likes'] == '100% (33)'
     assert meta['uploader'] == 'UploaderX'
     assert meta['genres'] == ['2.5D']
-    assert meta['tags'] == ['原神', '4K (1)']
+    assert meta['tags'] == ['原神', '4K', 'Fallback Tag']
+    assert meta['uploader_videos'] == {
+        'name': 'UploaderX',
+        'total': 2,
+        'url': 'https://hanime1.me/user/777/uploaded',
+        'items': [
+            {'url': 'https://hanime1.me/watch?v=409901', 'title': 'First',
+             'thumbnail': 'https://img.example/a.jpg', 'duration': '08:07'},
+            {'url': 'https://hanime1.me/watch?v=2', 'title': 'Rel Title',
+             'thumbnail': 'https://img.example/2l.jpg', 'duration': '06:47'},
+        ],
+    }
     assert meta['description'] == 'Caption desc'
     assert [source['label'] for source in sources] == ['1080p', '720p']
     assert [source['height'] for source in sources] == [1080, 720]
@@ -115,6 +145,141 @@ def test_parse_hanime1_page_fields_and_sources():
         'duration': '06:47',
         'author': 'Author2',
     }]
+
+
+def test_parse_hanime1_page_without_playlist_has_empty_uploader_videos():
+    meta, _sources = watch._parse_hanime1_page(
+        '<html><body><h3 class="video-details-wrapper">Title</h3>'
+        '<video><source src="https://cdn.example/a.mp4"></video></body></html>',
+        'https://hanime1.me/watch?v=1')
+    assert meta['uploader_videos'] == {'name': '', 'total': 0, 'url': '', 'items': []}
+
+
+def test_hanime1_uploader_url_validation():
+    base = 'https://hanime1.me/watch?v=1'
+    assert watch._hanime1_uploader_url(
+        'https://hanime1.me/user/123/uploaded', base
+    ) == 'https://hanime1.me/user/123/uploaded'
+    assert watch._hanime1_uploader_url('/user/123', base) == 'https://hanime1.me/user/123/uploaded'
+    assert watch._hanime1_uploader_url('https://evil.example/user/123/uploaded', base) == ''
+    assert watch._hanime1_uploader_url('http://hanime1.me/user/123/uploaded', base) == ''
+    assert watch._hanime1_uploader_url('https://hanime1.me/user/abc/uploaded', base) == ''
+    assert watch._hanime1_uploader_url('https://hanime1.me:abc/user/123/uploaded', base) == ''
+    assert watch._hanime1_uploader_url('https://hanime1.me:8443/user/123/uploaded', base) == ''
+
+
+def _uploader_page(items):
+    cards = ''.join(
+        '<div class="video-item-container">'
+        f'<a class="video-link" href="https://hanime1.me/watch?v={vid}">'
+        '<div class="thumb-container">'
+        f'<img class="main-thumb" src="https://img.example/{vid}.jpg">'
+        f'<div class="duration">{duration}</div></div>'
+        f'<div class="title">{title}</div></a></div>'
+        for vid, title, duration in items
+    )
+    return f'<html><body>{cards}</body></html>'.encode('utf-8')
+
+
+def test_fetch_hanime1_uploader_videos_paginates_and_caches(monkeypatch):
+    watch._uploader_cache.clear()
+    requested = []
+    pages = {
+        'https://hanime1.me/user/555/uploaded': _uploader_page(
+            [(101, 'One', '01:01'), (102, 'Two', '02:02')]),
+        'https://hanime1.me/user/555/uploaded?page=2': _uploader_page(
+            [(103, 'Three', '03:03')]),
+    }
+
+    class Response:
+        status_code = 200
+        content = b''
+
+    def fake_request(scraper, page_url, timeout=30):
+        requested.append(page_url)
+        response = Response()
+        response.content = pages.get(page_url, b'<html></html>')
+        return response
+
+    monkeypatch.setattr(watch.hanime_mod, '_request', fake_request)
+    info = {'name': 'U', 'total': 3,
+            'url': 'https://hanime1.me/user/555/uploaded', 'items': []}
+    result = watch._fetch_hanime1_uploader_videos(object(), info)
+    assert [item['title'] for item in result['items']] == ['One', 'Two', 'Three']
+    assert [item['url'] for item in result['items']] == [
+        f'https://hanime1.me/watch?v={vid}' for vid in (101, 102, 103)]
+    assert requested == [
+        'https://hanime1.me/user/555/uploaded',
+        'https://hanime1.me/user/555/uploaded?page=2',
+    ]
+    again = watch._fetch_hanime1_uploader_videos(object(), {
+        'name': 'U', 'total': 3,
+        'url': 'https://hanime1.me/user/555/uploaded', 'items': []})
+    assert [item['title'] for item in again['items']] == ['One', 'Two', 'Three']
+    assert len(requested) == 2
+    watch._uploader_cache.clear()
+
+
+def test_fetch_hanime1_uploader_videos_keeps_in_page_fallback(monkeypatch):
+    watch._uploader_cache.clear()
+
+    def failing_request(*_args, **_kwargs):
+        raise RuntimeError('blocked')
+
+    monkeypatch.setattr(watch.hanime_mod, '_request', failing_request)
+    initial = [{'url': 'https://hanime1.me/watch?v=9', 'title': 'In page',
+                'thumbnail': '', 'duration': '00:10'}]
+    info = {'name': 'U', 'total': 5,
+            'url': 'https://hanime1.me/user/556/uploaded', 'items': initial}
+    result = watch._fetch_hanime1_uploader_videos(object(), info)
+    assert result['items'] == initial
+
+
+def test_fetch_hanime1_uploader_videos_handles_bad_page_html(monkeypatch):
+    watch._uploader_cache.clear()
+
+    class Response:
+        status_code = 200
+        content = b'<html><body>broken</body></html>'
+
+    monkeypatch.setattr(watch.hanime_mod, '_request', lambda *a, **k: Response())
+
+    def broken_parse(_soup):
+        raise ValueError('malformed href')
+
+    monkeypatch.setattr(watch.hanime_mod, '_parse_videos', broken_parse)
+    initial = [{'url': 'https://hanime1.me/watch?v=9', 'title': 'In page',
+                'thumbnail': '', 'duration': '00:10'}]
+    info = {'name': 'U', 'total': 5,
+            'url': 'https://hanime1.me/user/557/uploaded', 'items': initial}
+    result = watch._fetch_hanime1_uploader_videos(object(), info)
+    assert result['items'] == initial
+
+
+def test_fetch_hanime1_uploader_videos_does_not_shrink_in_page_items(monkeypatch):
+    watch._uploader_cache.clear()
+
+    class Response:
+        status_code = 200
+        content = b'<html></html>'
+
+    def fake_request(*_args, **_kwargs):
+        return Response()
+
+    monkeypatch.setattr(watch.hanime_mod, '_request', fake_request)
+    monkeypatch.setattr(watch.hanime_mod, '_parse_videos', lambda _soup: [{
+        'url': 'https://hanime1.me/watch?v=1', 'title': 'Only fetched',
+        'thumbnail': '', 'duration': '01:00'}])
+    initial = [
+        {'url': 'https://hanime1.me/watch?v=7', 'title': 'Keep A',
+         'thumbnail': '', 'duration': '00:10'},
+        {'url': 'https://hanime1.me/watch?v=8', 'title': 'Keep B',
+         'thumbnail': '', 'duration': '00:20'},
+    ]
+    info = {'name': 'U', 'total': 5,
+            'url': 'https://hanime1.me/user/558/uploaded', 'items': initial}
+    result = watch._fetch_hanime1_uploader_videos(object(), info)
+    assert result['items'] == initial
 
 
 JABLE_HTML = '''<html><head>
@@ -895,8 +1060,21 @@ def test_watch_info_builds_relay_sources_and_normalizes(monkeypatch):
     raw_meta = {
         'title': '  Title  ',
         'cover': 'https://img.example/cover.jpg',
+        'uploader': 'UploaderX',
         'genres': ['A', 'A', '', 5],
         'tags': ['T1'],
+        'uploader_videos': {
+            'name': ' UploaderX ',
+            'total': 5,
+            'items': [
+                {'url': 'https://hanime1.me/watch?v=10', 'title': ' V1 ',
+                 'thumbnail': 'https://img.example/v1.jpg', 'duration': '01:00'},
+                {'url': 'https://hanime1.me/watch?v=10', 'title': 'duplicate'},
+                {'url': 'https://evil.example/x', 'title': 'bad'},
+                {'url': 'https://hanime1.me/watch?v=11', 'title': '',
+                 'thumbnail': 'http://insecure.example/v2.jpg', 'duration': '02:00'},
+            ],
+        },
         'related': [
             {'url': 'https://hanime1.me/watch?v=2', 'title': 'R',
              'thumbnail': 'https://img.example/r.jpg', 'duration': '01:00'},
@@ -925,6 +1103,17 @@ def test_watch_info_builds_relay_sources_and_normalizes(monkeypatch):
                for source in result['sources'])
     assert [item['url'] for item in result['related']] == [
         'https://hanime1.me/watch?v=2']
+    assert result['uploader_videos'] == {
+        'name': 'UploaderX',
+        'total': 5,
+        'items': [
+            {'url': 'https://hanime1.me/watch?v=10', 'title': 'V1',
+             'thumbnail': 'https://img.example/v1.jpg', 'duration': '01:00'},
+            {'url': 'https://hanime1.me/watch?v=11',
+             'title': 'https://hanime1.me/watch?v=11',
+             'thumbnail': '', 'duration': '02:00'},
+        ],
+    }
     assert len(service._sessions) == 1
 
 

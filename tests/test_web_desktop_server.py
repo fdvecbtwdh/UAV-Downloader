@@ -3002,3 +3002,21 @@ def test_clash_status_reports_unavailable_controller(
     assert status == 200
     data = json_payload(body)
     assert data['job'] is None and data['info']['available'] is False
+
+def test_watch_info_allows_uploader_video_thumbnails(service_factory, monkeypatch):
+    svc, _mgr = service_factory()
+    monkeypatch.setattr(svc._watch, 'watch_info', lambda url: {
+        'cover': 'https://img.example/cover.jpg',
+        'related': [],
+        'uploader_videos': {
+            'name': 'RD',
+            'total': 1,
+            'items': [
+                {'url': 'https://hanime1.me/watch?v=2',
+                 'thumbnail': 'https://img.example/uploader.jpg'},
+                {'url': 'https://hanime1.me/watch?v=3', 'thumbnail': ''},
+            ],
+        },
+    })
+    result = svc.watch_info('https://hanime1.me/watch?v=1')
+    assert result['uploader_videos']['items'][0]['thumbnail'] in svc._thumb_allow

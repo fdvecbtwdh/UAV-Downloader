@@ -638,6 +638,13 @@ def test_watch_view_wired():
         'function stopWatchPlayback()',
         'function searchWatchTerm(',
         'function syncWatchDescToggle()',
+        'function fillWatchTerms(container, values, className) {',
+        'const hasTerms = frag.childNodes.length > 0;',
+        'container.replaceChildren(frag);',
+        'const hasGenres = fillWatchTerms($("watchGenres"), Array.isArray(item.genres) ? item.genres : [], "watch-genre");',
+        '$("watchGenreRow").hidden = !hasGenres;',
+        'const hasTags = fillWatchTerms($("watchTags"), Array.isArray(item.tags) ? item.tags : [], "watch-tag");',
+        '$("watchTagRow").hidden = !hasTags;',
         'new window.Hls({enableWorker: false})',
         'hls.loadSource(url)',
         'hls.attachMedia(video)',
@@ -732,6 +739,545 @@ def test_watch_view_wired():
         '.watch-related-card .video-title{min-height:auto;cursor:pointer}',
     ):
         assert needle in CSS, needle
+
+
+def test_watch_long_press_speed_wired():
+    tables = _i18n_tables()
+    assert tables['en'].get('watchSpeedBoost') == '3× speed'
+    assert tables['zh'].get('watchSpeedBoost') == '3× 倍速播放中'
+
+    for needle in (
+        'const WATCH_LONG_PRESS_DELAY_MS = 350;',
+        'const WATCH_LONG_PRESS_MOVE_TOLERANCE = 12;',
+        'const WATCH_LONG_PRESS_SPEED = 3;',
+        'function setupWatchLongPressSpeed(art) {',
+        'setupWatchLongPressSpeed(art);',
+        'badge.textContent = t("watchSpeedBoost");',
+        'badge.hidden = false;',
+        'badge.hidden = true;',
+        'if (event.target !== video) return;',
+        'if (event.pointerType === "mouse" && event.button !== 0) return;',
+        'let touchMoveBound = false;',
+        'const bindTouchMove = () => {',
+        'const unbindTouchMove = () => {',
+        'bindTouchMove();',
+        'unbindTouchMove();',
+        'pressTimer = setTimeout(beginBoost, WATCH_LONG_PRESS_DELAY_MS);',
+        'video.playbackRate = WATCH_LONG_PRESS_SPEED;',
+        'video.playbackRate = previousRate;',
+        'player.addEventListener("pointerdown", onPointerDown);',
+        'player.addEventListener("pointermove", onPointerMove);',
+        'player.addEventListener("pointerleave", onPointerEnd);',
+        'player.addEventListener("touchmove", onTouchMove, {capture: true, passive: false});',
+        'player.addEventListener("contextmenu", onContextMenu, true);',
+        'player.addEventListener("click", onClickCapture, true);',
+        'window.addEventListener("pointerup", onPointerEnd, true);',
+        'window.addEventListener("pointercancel", onPointerEnd, true);',
+        'window.addEventListener("touchend", onTouchEnd, true);',
+        'window.addEventListener("touchcancel", onTouchEnd, true);',
+        'window.addEventListener("blur", onVideoStop);',
+        'video.addEventListener("pause", onVideoStop);',
+        'video.addEventListener("ended", onVideoStop);',
+        'document.addEventListener("visibilitychange", onVideoStop);',
+        'event.stopPropagation();',
+        'if (boosted) event.preventDefault();',
+        'if (event.touches && event.touches.length > 0) return;',
+        'player.removeEventListener("touchmove", onTouchMove, true);',
+        'window.removeEventListener("touchend", onTouchEnd, true);',
+        'art.on("destroy", cleanup)',
+        'player.append(badge);',
+    ):
+        assert needle in JS, needle
+
+    play_src = JS.split('async function playWatchSource(', 1)[1].split('\nasync function openWatch(', 1)[0]
+    assert play_src.index('const art = new Artplayer(options);') < play_src.index('setupWatchLongPressSpeed(art);')
+    assert 'setupWatchLongPressSpeed(art);' in play_src
+
+    for needle in (
+        '#watchPlayer .art-video-player{-webkit-touch-callout:none}',
+        '.watch-speed-badge{',
+        'pointer-events:none',
+    ):
+        assert needle in CSS, needle
+
+
+@pytest.mark.timeout(120)
+def test_watch_long_press_speed_behavior_with_node(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not available')
+    start = JS.index('const WATCH_LONG_PRESS_DELAY_MS')
+    end = JS.index('async function playWatchSource(', start)
+    harness = r'''
+function makeTarget() {
+  const listeners = {};
+  return {
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      (listeners[type] = listeners[type] || []).push({fn, capture});
+    },
+    removeEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      listeners[type] = (listeners[type] || []).filter(entry => entry.fn !== fn || entry.capture !== capture);
+    },
+    emit(type, event) {
+      for (const entry of (listeners[type] || []).slice()) entry.fn(event);
+    },
+    count(type) { return (listeners[type] || []).length; },
+  };
+}
+function makeEl() {
+  const node = makeTarget();
+  node.hidden = true;
+  node.textContent = "";
+  node.parentNode = null;
+  node.setAttribute = () => {};
+  node.append = (child) => { child.parentNode = node; };
+  node.removeChild = (child) => { child.parentNode = null; };
+  return node;
+}
+let timers = [];
+let timerId = 0;
+let now = 0;
+let lastBadge = null;
+function advance(ms) {
+  now += ms;
+  for (;;) {
+    const due = timers.filter(timer => timer.at <= now).sort((a, b) => a.at - b.at)[0];
+    if (!due) break;
+    timers = timers.filter(timer => timer.id !== due.id);
+    due.fn();
+  }
+}
+globalThis.setTimeout = (fn, ms) => {
+  const id = ++timerId;
+  timers.push({id, fn, at: now + ms});
+  return id;
+};
+globalThis.clearTimeout = (id) => { timers = timers.filter(timer => timer.id !== id); };
+globalThis.el = () => (lastBadge = makeEl());
+globalThis.t = (key) => "T:" + key;
+function setup(options) {
+  options = options || {};
+  const player = makeTarget();
+  player.append = (child) => { child.parentNode = player; };
+  player.removeChild = (child) => { child.parentNode = null; };
+  const video = makeTarget();
+  video.paused = !!options.paused;
+  video.ended = false;
+  video.playbackRate = options.rate || 1;
+  const win = makeTarget();
+  const doc = makeTarget();
+  const art = makeTarget();
+  art.video = video;
+  art.template = {$player: player};
+  art.on = (type, fn) => art.addEventListener(type, fn);
+  art.destroy = () => art.emit("destroy", {});
+  globalThis.window = win;
+  globalThis.document = doc;
+  setupWatchLongPressSpeed(art);
+  return {player, video, win, doc, art, badge: lastBadge};
+}
+function ev(extra) {
+  return Object.assign({
+    target: null, pointerType: "touch", button: 0, pointerId: 1,
+    clientX: 10, clientY: 10,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.stopped = true; },
+  }, extra);
+}
+let failures = 0;
+function check(name, ok) {
+  if (!ok) { failures += 1; console.error("FAIL " + name); }
+}
+
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(349);
+  check("no boost before delay", s.video.playbackRate === 1 && s.badge.hidden === true);
+  advance(1);
+  check("boost after delay", s.video.playbackRate === 3 && s.badge.hidden === false);
+  check("badge text", s.badge.textContent === "T:watchSpeedBoost");
+  const touchMove = ev({});
+  s.player.emit("touchmove", touchMove);
+  check("touchmove blocked during boost", touchMove.stopped === true && touchMove.defaultPrevented === true);
+  s.win.emit("pointerup", ev({}));
+  check("release restores rate", s.video.playbackRate === 1 && s.badge.hidden === true);
+  check("touchmove listener removed after release", s.player.count("touchmove") === 0);
+}
+{
+  const s = setup({rate: 1.5});
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(350);
+  s.win.emit("pointerup", ev({}));
+  check("restores previous rate", s.video.playbackRate === 1.5);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  const touchMove = ev({});
+  s.player.emit("touchmove", touchMove);
+  check("touchmove blocked while pending", touchMove.stopped === true && !touchMove.defaultPrevented);
+  s.player.emit("pointermove", ev({target: s.video, clientX: 60}));
+  advance(500);
+  check("movement cancels boost", s.video.playbackRate === 1 && s.badge.hidden === true);
+  check("touchmove listener removed after movement cancel", s.player.count("touchmove") === 0);
+  const afterMove = ev({});
+  s.player.emit("touchmove", afterMove);
+  check("touchmove passes after cancel", !afterMove.stopped && !afterMove.defaultPrevented);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(350);
+  const menu = ev({});
+  s.player.emit("contextmenu", menu);
+  check("contextmenu blocked", menu.stopped === true && menu.defaultPrevented === true);
+  const click = ev({});
+  s.player.emit("click", click);
+  check("post-boost click suppressed", click.stopped === true && click.defaultPrevented === true);
+  const click2 = ev({});
+  s.player.emit("click", click2);
+  check("normal click passes", !click2.stopped && !click2.defaultPrevented);
+}
+{
+  const s = setup({paused: true});
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(500);
+  check("paused video does not boost", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: {}}));
+  advance(500);
+  check("non-video target ignored", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video, pointerType: "mouse", button: 2}));
+  advance(500);
+  check("right mouse ignored", s.video.playbackRate === 1);
+  s.player.emit("pointerdown", ev({target: s.video, pointerType: "mouse", button: 0, pointerId: 2}));
+  advance(350);
+  check("mouse long press boosts", s.video.playbackRate === 3);
+  s.win.emit("pointerup", ev({pointerId: 2}));
+  check("mouse release restores", s.video.playbackRate === 1);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(350);
+  s.win.emit("touchend", {touches: [{}]});
+  check("touchend with remaining touch keeps boost", s.video.playbackRate === 3);
+  s.win.emit("touchend", {touches: []});
+  check("final touchend restores", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  s.win.emit("pointercancel", ev({}));
+  advance(500);
+  check("pointercancel cancels pending boost", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(350);
+  s.video.emit("pause", {});
+  check("pause restores rate", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup();
+  s.player.emit("pointerdown", ev({target: s.video}));
+  advance(350);
+  s.art.destroy();
+  check("destroy restores rate", s.video.playbackRate === 1 && s.badge.hidden === true);
+  check("destroy removes listeners", s.player.count("pointerdown") === 0 && s.win.count("pointerup") === 0 && s.win.count("touchend") === 0);
+  check("destroy removes badge", s.badge.parentNode === null);
+}
+if (failures) process.exit(1);
+console.log("long-press behavior ok");
+'''
+    path = tmp_path / 'longpress.js'
+    path.write_text(JS[start:end] + '\n' + harness, encoding='utf-8')
+    result = subprocess.run(
+        [node, str(path)],
+        capture_output=True, text=True, encoding='utf-8', timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.timeout(120)
+def test_watch_terms_visibility_with_node(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not available')
+    start = JS.index('function fillWatchTerms(')
+    end = JS.index('function renderWatch(', start)
+    harness = r'''
+function makeFragment() {
+  return {
+    childNodes: [],
+    append(child) { this.childNodes.push(child); },
+  };
+}
+function makeContainer() {
+  return {
+    childNodes: [],
+    replaceChildren(fragment) {
+      this.childNodes = fragment ? fragment.childNodes.slice() : [];
+      if (fragment) fragment.childNodes.length = 0;
+    },
+  };
+}
+const clicked = [];
+globalThis.document = { createDocumentFragment: () => makeFragment() };
+globalThis.searchWatchTerm = (term) => { clicked.push(term); };
+globalThis.el = (tag, className, text) => {
+  const node = {tag, className, textContent: text, listeners: {}};
+  node.addEventListener = (type, fn) => { (node.listeners[type] = node.listeners[type] || []).push(fn); };
+  return node;
+};
+let failures = 0;
+function check(name, ok) {
+  if (!ok) { failures += 1; console.error("FAIL " + name); }
+}
+
+const container = makeContainer();
+const hasTags = fillWatchTerms(container, ['原神', '4K', '4K', 5, '  ', '腳交'], 'watch-tag');
+check("non-empty terms report true", hasTags === true);
+check("fragment children moved to container", container.childNodes.length === 3);
+check("labels preserved and deduped", container.childNodes.map(n => n.textContent).join(",") === "原神,4K,腳交");
+check("chip class applied", container.childNodes[0].className === "chip watch-tag");
+check("button type applied", container.childNodes[0].type === "button");
+container.childNodes[1].listeners.click[0]();
+check("tag click searches exact term", clicked.length === 1 && clicked[0] === "4K");
+
+const empty = makeContainer();
+check("empty list reports false", fillWatchTerms(empty, [], 'watch-tag') === false && empty.childNodes.length === 0);
+const invalid = makeContainer();
+check("invalid terms report false", fillWatchTerms(invalid, [' ', null, 5], 'watch-tag') === false && invalid.childNodes.length === 0);
+const genres = makeContainer();
+check("genres use same helper", fillWatchTerms(genres, ['2.5D'], 'watch-genre') === true && genres.childNodes[0].className === "chip watch-genre");
+
+if (failures) process.exit(1);
+console.log("watch terms visibility ok");
+'''
+    path = tmp_path / 'watch_terms.js'
+    path.write_text(JS[start:end] + '\n' + harness, encoding='utf-8')
+    result = subprocess.run(
+        [node, str(path)],
+        capture_output=True, text=True, encoding='utf-8', timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_watch_uploader_playlist_wired():
+    tables = _i18n_tables()
+    for key, en_value, zh_value in (
+        ('watchUploaderLabel', 'Uploader', '作者'),
+        ('watchUploaderVideosLabel', 'Uploader videos', '作者视频'),
+        ('watchUploaderCount', '{n} videos', '{n} 部视频'),
+        ('watchUploaderCountPartial', 'Showing {shown} of {total}', '显示 {shown} / 共 {total} 部'),
+        ('watchUploaderPlaying', '▶ Now playing', '▶ 正在播放'),
+    ):
+        assert tables['en'].get(key) == en_value, key
+        assert tables['zh'].get(key) == zh_value, key
+
+    for marker in (
+        'id="watchUploaderSection"',
+        'id="watchUploaderToggle"',
+        'id="watchUploaderName"',
+        'id="watchUploaderCount"',
+        'id="watchUploaderBody"',
+        'id="watchUploaderList"',
+        'data-i18n="watchUploaderLabel"',
+        'data-i18n-aria-label="watchUploaderVideosLabel"',
+    ):
+        assert marker in HTML, marker
+    assert HTML.index('id="watchTags"') < HTML.index('id="watchUploaderSection"') < HTML.index('id="watchRelatedSection"')
+    assert '<section class="watch-uploader-panel" id="watchUploaderSection" hidden>' in HTML
+    assert 'id="watchUploaderBody" hidden' in HTML
+
+    for needle in (
+        'function watchUploaderDefaultExpanded()',
+        'function setWatchUploaderExpanded(expanded)',
+        'function renderWatchUploader(item)',
+        'renderWatchUploader(item);',
+        'state.watchUploaderExpanded = null;',
+        '$("watchUploaderToggle").addEventListener("click"',
+        'setWatchUploaderExpanded(!state.watchUploaderExpanded)',
+        '$("watchUploaderList").replaceChildren();',
+        'setWatchUploaderExpanded(false);',
+        '$("watchUploaderSection").hidden = true;',
+        't("watchUploaderPlaying")',
+        't("watchUploaderCountPartial", {shown: entries.length, total})',
+        't("watchUploaderCount", {n: entries.length})',
+        'watchUploaderDefaultExpanded()',
+    ):
+        assert needle in JS, needle
+
+    for needle in (
+        '.watch-uploader-panel{',
+        '.watch-uploader-head{',
+        '.watch-uploader-heading{',
+        '.watch-uploader-arrow{',
+        '.watch-uploader-panel.expanded .watch-uploader-arrow{transform:rotate(180deg)}',
+        '.watch-uploader-body{',
+        '.watch-uploader-list{',
+        '.watch-uploader-card{',
+        '.watch-uploader-card.current{',
+        '.watch-uploader-card .duration{z-index:2}',
+        '.watch-uploader-playing{position:absolute;inset:0;z-index:1;',
+        '.watch-uploader-title{',
+        '.watch-uploader-card{flex-direction:row;align-items:stretch;border-radius:10px}',
+        '.watch-uploader-card .thumb{flex:0 0 42%;width:42%;max-width:170px}',
+    ):
+        assert needle in CSS, needle
+    assert '.watch-uploader{font-size:.85rem;color:var(--muted)}' in CSS
+    assert '.watch-uploader-panel{background:' in CSS
+
+
+@pytest.mark.timeout(120)
+def test_watch_uploader_playlist_behavior_with_node(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not available')
+    start = JS.index('function watchUploaderDefaultExpanded()')
+    end = JS.index('const WATCH_LONG_PRESS_DELAY_MS', start)
+    harness = r'''
+function makeNode(tag) {
+  const classes = new Set();
+  return {
+    tag: tag || "div",
+    className: "",
+    textContent: "",
+    hidden: false,
+    attrs: {},
+    listeners: {},
+    childNodes: [],
+    classList: {
+      toggle(name, force) {
+        const on = force === undefined ? !classes.has(name) : !!force;
+        if (on) classes.add(name); else classes.delete(name);
+        return on;
+      },
+      contains(name) { return classes.has(name); },
+    },
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    append(...children) { this.childNodes.push(...children); },
+    replaceChildren(fragment) {
+      this.childNodes = fragment ? fragment.childNodes.slice() : [];
+      if (fragment) fragment.childNodes.length = 0;
+    },
+  };
+}
+function makeFragment() {
+  return { childNodes: [], append(...children) { this.childNodes.push(...children); } };
+}
+const nodes = {};
+for (const id of ["watchUploaderSection", "watchUploaderToggle", "watchUploaderBody",
+                  "watchUploaderList", "watchUploaderName", "watchUploaderCount"]) {
+  nodes[id] = makeNode("div");
+}
+nodes.watchUploaderSection.hidden = true;
+nodes.watchUploaderBody.hidden = true;
+let mobileViewport = true;
+globalThis.document = { createDocumentFragment: () => makeFragment() };
+globalThis.window = { matchMedia: () => ({ matches: mobileViewport }) };
+globalThis.$ = (id) => nodes[id];
+globalThis.state = {watchUploaderExpanded: null, thumbInfo: new Map(), thumbObserver: null, generation: 1};
+globalThis.t = (key, vars) => key + (vars ? ":" + Object.values(vars).join("/") : "");
+globalThis.setText = (node, text) => { node.textContent = text; };
+globalThis.el = (tag, className, text) => {
+  const node = makeNode(tag);
+  node.className = className || "";
+  node.textContent = text === undefined ? "" : String(text);
+  return node;
+};
+globalThis.buildThumbBox = (className) => {
+  const box = makeNode("div");
+  box.className = "thumb " + className;
+  return {box, img: makeNode("img")};
+};
+globalThis.markThumbFailed = () => {};
+globalThis.enqueueThumb = () => {};
+const opened = [];
+globalThis.openWatch = (url, meta) => { opened.push({url, meta}); };
+let failures = 0;
+function check(name, ok) {
+  if (!ok) { failures += 1; console.error("FAIL " + name); }
+}
+
+mobileViewport = true;
+check("mobile defaults collapsed", watchUploaderDefaultExpanded() === false);
+mobileViewport = false;
+check("desktop defaults expanded", watchUploaderDefaultExpanded() === true);
+
+renderWatchUploader({url: "https://hanime1.me/watch?v=1", site: "Hanime1"});
+check("missing playlist hides section", nodes.watchUploaderSection.hidden === true && nodes.watchUploaderList.childNodes.length === 0);
+
+const item = {
+  url: "https://hanime1.me/watch?v=1",
+  site: "Hanime1",
+  uploader_videos: {
+    name: "RD",
+    total: 5,
+    items: [
+      {url: "https://hanime1.me/watch?v=1", title: "Anna", thumbnail: "", duration: "08:07"},
+      {url: "https://hanime1.me/watch?v=2", title: "AHA", thumbnail: "https://img.example/2.jpg", duration: "07:43"},
+      {url: "https://hanime1.me/watch?v=2", title: "Duplicate", thumbnail: "", duration: "00:00"},
+      null,
+    ],
+  },
+};
+mobileViewport = true;
+state.watchUploaderExpanded = null;
+renderWatchUploader(item);
+check("section visible", nodes.watchUploaderSection.hidden === false);
+check("name shown", nodes.watchUploaderName.textContent === "RD");
+check("partial count shown", nodes.watchUploaderCount.textContent === "watchUploaderCountPartial:2/5");
+check("duplicate filtered", nodes.watchUploaderList.childNodes.length === 2);
+const first = nodes.watchUploaderList.childNodes[0];
+const second = nodes.watchUploaderList.childNodes[1];
+check("current card marked", first.className.includes("current") && !second.className.includes("current"));
+check("current overlay shown", first.childNodes[0].childNodes.some(c => c.textContent === "watchUploaderPlaying"));
+check("duration badge shown", second.childNodes[0].childNodes.some(c => c.textContent === "07:43"));
+check("mobile starts collapsed", nodes.watchUploaderBody.hidden === true && nodes.watchUploaderToggle.attrs["aria-expanded"] === "false");
+second.childNodes[1].listeners.click[0]();
+check("item click opens watch", opened.length === 1 && opened[0].url === "https://hanime1.me/watch?v=2" && opened[0].meta.video.title === "AHA");
+setWatchUploaderExpanded(true);
+check("expanding reveals body", nodes.watchUploaderBody.hidden === false && nodes.watchUploaderToggle.attrs["aria-expanded"] === "true" && nodes.watchUploaderSection.classList.contains("expanded"));
+setWatchUploaderExpanded(false);
+check("collapsing hides body", nodes.watchUploaderBody.hidden === true && nodes.watchUploaderToggle.attrs["aria-expanded"] === "false" && !nodes.watchUploaderSection.classList.contains("expanded"));
+
+mobileViewport = false;
+state.watchUploaderExpanded = null;
+renderWatchUploader(item);
+check("desktop starts expanded", nodes.watchUploaderBody.hidden === false && nodes.watchUploaderToggle.attrs["aria-expanded"] === "true");
+
+renderWatchUploader({
+  url: "https://hanime1.me/watch?v=1",
+  site: "Hanime1",
+  uploader_videos: {name: "RD", total: 1, items: [
+    {url: "https://hanime1.me/watch?v=1", title: "Anna"},
+    {url: "https://hanime1.me/watch?v=2", title: "AHA"},
+  ]},
+});
+check("count uses shown items when total is smaller", nodes.watchUploaderCount.textContent === "watchUploaderCount:2");
+
+if (failures) process.exit(1);
+console.log("watch uploader playlist behavior ok");
+'''
+    path = tmp_path / 'watch_uploader.js'
+    path.write_text(JS[start:end] + '\n' + harness, encoding='utf-8')
+    result = subprocess.run(
+        [node, str(path)],
+        capture_output=True, text=True, encoding='utf-8', timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_browse_filters_and_explore_wired():

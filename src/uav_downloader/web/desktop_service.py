@@ -466,6 +466,13 @@ class DesktopService:
                 thumbnail = item.get('thumbnail') or ''
                 if isinstance(thumbnail, str) and thumbnail:
                     self._allow_thumbnail(thumbnail)
+        uploader_videos = result.get('uploader_videos')
+        if isinstance(uploader_videos, dict):
+            for item in uploader_videos.get('items') or []:
+                if isinstance(item, dict):
+                    thumbnail = item.get('thumbnail') or ''
+                    if isinstance(thumbnail, str) and thumbnail:
+                        self._allow_thumbnail(thumbnail)
         return result
 
     def media_get(self, sid, token, range_header=''):

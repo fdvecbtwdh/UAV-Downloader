@@ -717,8 +717,8 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 .explore-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .explore-title{margin:0;font-size:1.1rem;font-weight:800;letter-spacing:-.01em}
 .explore-more{padding:5px 12px;font-size:.8rem;border-radius:999px;color:var(--muted)}
-.explore-row{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,240px);gap:16px;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity}
-.explore-row .video-card{scroll-snap-align:start}
+.explore-row{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,240px);gap:16px;overflow-x:auto;overflow-y:hidden;padding-bottom:6px;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.explore-row .video-card{content-visibility:visible;contain-intrinsic-size:auto}
 .watch-view{display:flex;flex-direction:column;gap:14px}
 .watch-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .watch-top #watchBack{margin-right:auto}
@@ -728,6 +728,10 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
 #watchPlayer .art-video-player{width:100%;height:100%;aspect-ratio:16/9}
 #watchPlayer .art-video-player{-webkit-touch-callout:none}
 .watch-speed-badge{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:85;display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:.85rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;pointer-events:none}
+.watch-seek-preview{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:95;display:flex;flex-direction:column;align-items:center;gap:6px;width:clamp(132px,24%,240px);padding:8px;border-radius:12px;background:#000000cc;box-shadow:0 8px 28px #000a;pointer-events:none}
+.watch-seek-preview-frame{width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
+.watch-seek-preview-frame video{width:100%;height:100%;object-fit:contain;background:#000;display:block}
+.watch-seek-preview-time{margin:0;font-size:.78rem;line-height:1.2;font-weight:700;color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}
 .watch-source-row{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;background:var(--panel);border-top:1px solid var(--border)}
 .watch-source-row label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
 .watch-source-row select{width:auto;min-width:150px}
@@ -869,7 +873,6 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   .browse-filter-links{max-height:260px}
   .explore-row{grid-auto-columns:min(82vw,340px);gap:12px;padding-bottom:8px;scrollbar-width:none}
   .explore-row::-webkit-scrollbar{display:none}
-  .explore-row .video-card{contain-intrinsic-size:260px}
   .explore-rows{gap:18px}
   .explore-title{font-size:1rem}
   .browse-controls .speed-latency{font-size:.78rem;line-height:1.35}
@@ -887,7 +890,7 @@ html:not([data-ui-mode="lite"]) .selection-bar.has-selection{display:flex;positi
   .watch-uploader-head{padding:11px 12px}
   .watch-uploader-body{padding:10px}
   .watch-uploader-list{display:flex;flex-direction:column;gap:8px;max-height:58vh;max-height:58dvh;padding-right:0}
-  .watch-uploader-card{flex-direction:row;align-items:stretch;border-radius:10px}
+  .watch-uploader-card{flex:0 0 auto;flex-direction:row;align-items:stretch;border-radius:10px}
   .watch-uploader-card .thumb{flex:0 0 42%;width:42%;max-width:170px}
   .watch-uploader-title{padding:8px 10px;font-size:.85rem;min-height:0;align-self:center}
   .watch-uploader-playing{font-size:.7rem}
@@ -4800,6 +4803,186 @@ function renderWatchUploader(item) {
   setWatchUploaderExpanded(state.watchUploaderExpanded);
 }
 
+function watchSeekTime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hours > 0 ? hours + ":" + mm + ":" + ss : mm + ":" + ss;
+}
+
+function setupWatchSeekPreview(art, source) {
+  const video = art && art.video;
+  const player = art && art.template && art.template.$player;
+  if (!video || !player || !source || typeof source.url !== "string" || !source.url) return;
+  const preview = el("div", "watch-seek-preview");
+  preview.hidden = true;
+  preview.setAttribute("aria-hidden", "true");
+  const frame = el("div", "watch-seek-preview-frame");
+  const previewVideo = document.createElement("video");
+  previewVideo.muted = true;
+  previewVideo.playsInline = true;
+  previewVideo.preload = "metadata";
+  previewVideo.tabIndex = -1;
+  previewVideo.setAttribute("playsinline", "");
+  previewVideo.setAttribute("aria-hidden", "true");
+  const timeText = el("span", "watch-seek-preview-time", "");
+  frame.append(previewVideo);
+  preview.append(frame, timeText);
+  player.append(preview);
+  let sourceLoaded = false;
+  let previewHls = null;
+  let pendingTime = null;
+  let previewSeeking = false;
+  let previewSeekTimer = null;
+  let destroyed = false;
+
+  const clearSeekTimer = () => {
+    if (previewSeekTimer !== null) {
+      clearTimeout(previewSeekTimer);
+      previewSeekTimer = null;
+    }
+  };
+
+  const applyPreviewSeek = () => {
+    if (destroyed || previewSeeking || pendingTime === null) return;
+    if (previewVideo.readyState < 1) return;
+    const target = pendingTime;
+    pendingTime = null;
+    if (Math.abs(previewVideo.currentTime - target) < 0.05) return;
+    previewSeeking = true;
+    clearSeekTimer();
+    previewSeekTimer = setTimeout(() => {
+      previewSeekTimer = null;
+      if (destroyed) return;
+      previewSeeking = false;
+      applyPreviewSeek();
+    }, 1500);
+    try {
+      previewVideo.currentTime = target;
+    } catch (_error) {
+      clearSeekTimer();
+      previewSeeking = false;
+    }
+  };
+
+  const loadPreviewSource = () => {
+    if (sourceLoaded) return;
+    sourceLoaded = true;
+    if (source.kind === "hls" && window.Hls && typeof window.Hls.isSupported === "function" && window.Hls.isSupported()) {
+      try {
+        previewHls = new window.Hls({enableWorker: false});
+        previewHls.on(window.Hls.Events.ERROR, (_event, info) => {
+          if (!info || !info.fatal) return;
+          if (previewHls) {
+            try { previewHls.destroy(); } catch (_error) {}
+            previewHls = null;
+          }
+          sourceLoaded = false;
+          clearSeekTimer();
+          previewSeeking = false;
+          try {
+            previewVideo.removeAttribute("src");
+            previewVideo.load();
+          } catch (_error) {}
+        });
+        previewHls.on(window.Hls.Events.MANIFEST_PARSED, () => { applyPreviewSeek(); });
+        previewHls.loadSource(source.url);
+        previewHls.attachMedia(previewVideo);
+        return;
+      } catch (_error) {
+        previewHls = null;
+      }
+    }
+    previewVideo.src = source.url;
+  };
+
+  const showPreview = (percentage, duration) => {
+    const total = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    if (!total) return;
+    const pct = Math.max(0, Math.min(1, Number(percentage) || 0));
+    const target = Math.max(0, Math.min(total, pct * total));
+    preview.hidden = false;
+    timeText.textContent = watchSeekTime(target) + " / " + watchSeekTime(total);
+    pendingTime = target;
+    loadPreviewSource();
+    applyPreviewSeek();
+  };
+
+  const hidePreview = () => {
+    if (!preview.hidden) preview.hidden = true;
+    pendingTime = null;
+  };
+
+  const onSetBar = (type, percentage, event) => {
+    if (type !== "played" || !event) return;
+    if (event.type !== "mousemove" && event.type !== "touchmove" && event.type !== "pointermove") return;
+    const duration = Number(video.duration);
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    showPreview(percentage, duration);
+  };
+
+  const onSeeked = () => {
+    clearSeekTimer();
+    previewSeeking = false;
+    applyPreviewSeek();
+  };
+  const onSeekFailed = () => {
+    clearSeekTimer();
+    previewSeeking = false;
+    applyPreviewSeek();
+  };
+  const onMeta = () => { applyPreviewSeek(); };
+  const onEndInteraction = () => { hidePreview(); };
+  const onVisibility = () => { if (document.hidden) hidePreview(); };
+
+  previewVideo.addEventListener("seeked", onSeeked);
+  previewVideo.addEventListener("error", onSeekFailed);
+  previewVideo.addEventListener("abort", onSeekFailed);
+  previewVideo.addEventListener("loadedmetadata", onMeta);
+  previewVideo.addEventListener("canplay", onMeta);
+  window.addEventListener("mouseup", onEndInteraction, true);
+  window.addEventListener("pointerup", onEndInteraction, true);
+  window.addEventListener("pointercancel", onEndInteraction, true);
+  window.addEventListener("touchend", onEndInteraction, true);
+  window.addEventListener("touchcancel", onEndInteraction, true);
+  window.addEventListener("blur", onEndInteraction);
+  document.addEventListener("visibilitychange", onVisibility);
+  if (typeof art.on === "function") art.on("setBar", onSetBar);
+
+  const cleanup = () => {
+    destroyed = true;
+    hidePreview();
+    if (typeof art.off === "function") {
+      try { art.off("setBar", onSetBar); } catch (_error) {}
+    }
+    clearSeekTimer();
+    previewVideo.removeEventListener("seeked", onSeeked);
+    previewVideo.removeEventListener("error", onSeekFailed);
+    previewVideo.removeEventListener("abort", onSeekFailed);
+    previewVideo.removeEventListener("loadedmetadata", onMeta);
+    previewVideo.removeEventListener("canplay", onMeta);
+    window.removeEventListener("mouseup", onEndInteraction, true);
+    window.removeEventListener("pointerup", onEndInteraction, true);
+    window.removeEventListener("pointercancel", onEndInteraction, true);
+    window.removeEventListener("touchend", onEndInteraction, true);
+    window.removeEventListener("touchcancel", onEndInteraction, true);
+    window.removeEventListener("blur", onEndInteraction);
+    document.removeEventListener("visibilitychange", onVisibility);
+    if (previewHls) {
+      try { previewHls.destroy(); } catch (_error) {}
+      previewHls = null;
+    }
+    try { previewVideo.pause(); } catch (_error) {}
+    previewVideo.removeAttribute("src");
+    try { previewVideo.load(); } catch (_error) {}
+    if (preview.parentNode) preview.parentNode.removeChild(preview);
+  };
+  if (typeof art.on === "function") art.on("destroy", cleanup);
+}
+
 const WATCH_LONG_PRESS_DELAY_MS = 350;
 const WATCH_LONG_PRESS_MOVE_TOLERANCE = 12;
 const WATCH_LONG_PRESS_SPEED = 3;
@@ -5051,6 +5234,7 @@ async function playWatchSource(index) {
     const art = new Artplayer(options);
     state.watchArt = art;
     setupWatchLongPressSpeed(art);
+    setupWatchSeekPreview(art, source);
     art.on("error", () => {
       if (stale()) return;
       renderStatus($("watchStatus"), {key: "watchPlaybackFailed"});

@@ -1131,7 +1131,8 @@ def test_watch_uploader_playlist_wired():
         '.watch-uploader-card .duration{z-index:2}',
         '.watch-uploader-playing{position:absolute;inset:0;z-index:1;',
         '.watch-uploader-title{',
-        '.watch-uploader-card{flex-direction:row;align-items:stretch;border-radius:10px}',
+        '.watch-uploader-list{display:flex;flex-direction:column;gap:8px;max-height:58vh;max-height:58dvh;padding-right:0}',
+        '.watch-uploader-card{flex:0 0 auto;flex-direction:row;align-items:stretch;border-radius:10px}',
         '.watch-uploader-card .thumb{flex:0 0 42%;width:42%;max-width:170px}',
     ):
         assert needle in CSS, needle
@@ -1280,6 +1281,234 @@ console.log("watch uploader playlist behavior ok");
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_watch_seek_preview_wired():
+    for needle in (
+        'function watchSeekTime(seconds)',
+        'function setupWatchSeekPreview(art, source)',
+        'setupWatchSeekPreview(art, source);',
+        'art.on("setBar", onSetBar)',
+        'event.type !== "mousemove" && event.type !== "touchmove" && event.type !== "pointermove"',
+        'previewVideo.currentTime = target;',
+        'watchSeekTime(target) + " / " + watchSeekTime(total)',
+        'window.addEventListener("mouseup", onEndInteraction, true)',
+        'window.addEventListener("touchend", onEndInteraction, true)',
+        'previewHls = new window.Hls({enableWorker: false})',
+        'previewVideo.src = source.url;',
+        'art.on("destroy", cleanup)',
+    ):
+        assert needle in JS, needle
+    play_src = JS.split('async function playWatchSource(', 1)[1].split('\nasync function openWatch(', 1)[0]
+    assert play_src.index('setupWatchLongPressSpeed(art);') < play_src.index('setupWatchSeekPreview(art, source);')
+    for needle in (
+        '.watch-seek-preview{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:95;',
+        '.watch-seek-preview-frame{',
+        '.watch-seek-preview-frame video{',
+        '.watch-seek-preview-time{',
+    ):
+        assert needle in CSS, needle
+
+
+@pytest.mark.timeout(120)
+def test_watch_seek_preview_behavior_with_node(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not available')
+    start = JS.index('function watchSeekTime(seconds)')
+    end = JS.index('const WATCH_LONG_PRESS_DELAY_MS', start)
+    harness = r'''
+function makeTarget() {
+  const listeners = {};
+  return {
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      (listeners[type] = listeners[type] || []).push({fn, capture});
+    },
+    removeEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      listeners[type] = (listeners[type] || []).filter(e => e.fn !== fn || e.capture !== capture);
+    },
+    emit(type, ...args) { for (const e of (listeners[type] || []).slice()) e.fn(...args); },
+    count(type) { return (listeners[type] || []).length; },
+  };
+}
+function makeNode(tag) {
+  const node = makeTarget();
+  node.tagName = tag || "div";
+  node.className = "";
+  node.textContent = "";
+  node.hidden = false;
+  node.children = [];
+  node.attrs = {};
+  node.parentNode = null;
+  node.setAttribute = (k, v) => { node.attrs[k] = String(v); };
+  node.append = (...children) => { for (const c of children) { c.parentNode = node; node.children.push(c); } };
+  node.removeChild = (child) => { node.children = node.children.filter(c => c !== child); child.parentNode = null; };
+  return node;
+}
+const createdVideos = [];
+function makeVideo() {
+  const v = makeNode("video");
+  v.muted = false; v.playsInline = false; v.preload = ""; v.tabIndex = 0;
+  v.readyState = 0; v.currentTime = 0; v.src = ""; v.paused = true; v.loaded = false;
+  v.setAttribute = (k, val) => { v.attrs[k] = String(val); };
+  v.removeAttribute = (k) => { if (k === "src") v.src = ""; delete v.attrs[k]; };
+  v.pause = () => { v.paused = true; };
+  v.load = () => { v.loaded = true; };
+  createdVideos.push(v);
+  return v;
+}
+function makeArt(video, player) {
+  const art = makeTarget();
+  art.video = video;
+  art.template = {$player: player};
+  art.on = (type, fn) => art.addEventListener(type, fn);
+  art.off = (type, fn) => art.removeEventListener(type, fn);
+  return art;
+}
+const doc = makeTarget();
+doc.hidden = false;
+doc.createElement = (tag) => tag === "video" ? makeVideo() : makeNode(tag);
+const win = makeTarget();
+globalThis.document = doc;
+globalThis.window = win;
+globalThis.el = (tag, cls, text) => {
+  const node = makeNode(tag);
+  node.className = cls || "";
+  node.textContent = text === undefined ? "" : String(text);
+  return node;
+};
+let timerId = 0;
+const timers = [];
+globalThis.setTimeout = (fn, ms) => {
+  const id = ++timerId;
+  timers.push({id, fn, ms});
+  return id;
+};
+globalThis.clearTimeout = (id) => {
+  const index = timers.findIndex(timer => timer.id === id);
+  if (index >= 0) timers.splice(index, 1);
+};
+let failures = 0;
+function check(name, ok) {
+  if (!ok) { failures += 1; console.error("FAIL " + name); }
+}
+
+check("time 0", watchSeekTime(0) === "00:00");
+check("time 65", watchSeekTime(65) === "01:05");
+check("time hours", watchSeekTime(3661) === "1:01:01");
+
+const player = makeNode("div");
+const mainVideo = {duration: 600};
+const art = makeArt(mainVideo, player);
+setupWatchSeekPreview(art, {url: "/media/test", kind: "mp4"});
+check("preview appended", player.children.length === 1);
+const preview = player.children[0];
+const frame = preview.children[0];
+const previewVideo = frame.children[0];
+const timeText = preview.children[1];
+check("preview hidden initially", preview.hidden === true && preview.className === "watch-seek-preview");
+check("preview video flags", previewVideo.muted === true && previewVideo.playsInline === true && previewVideo.preload === "metadata" && previewVideo.attrs.playsinline === "");
+check("preview frame class", frame.className === "watch-seek-preview-frame");
+check("time node class", timeText.className === "watch-seek-preview-time");
+
+art.emit("setBar", "played", 0.5, {type: "mousemove"});
+check("drag shows preview", preview.hidden === false);
+check("time text uses target and total", timeText.textContent === "05:00 / 10:00");
+check("preview source lazy set", previewVideo.src === "/media/test");
+check("seek waits for metadata", previewVideo.currentTime === 0);
+previewVideo.readyState = 1;
+previewVideo.emit("loadedmetadata", {});
+check("seek applied after metadata", previewVideo.currentTime === 300);
+
+art.emit("setBar", "played", 0.6, {type: "touchmove"});
+check("time updates immediately while seeking", timeText.textContent === "06:00 / 10:00");
+check("seek coalesces while seeking", previewVideo.currentTime === 300);
+previewVideo.emit("seeked", {});
+check("latest pending seek applied", previewVideo.currentTime === 360);
+
+win.emit("touchend", {});
+check("touch end hides preview", preview.hidden === true);
+art.emit("setBar", "played", 0.2);
+art.emit("setBar", "played", 0.2, {type: "click"});
+art.emit("setBar", "hover", 0.2, {type: "mousemove"});
+check("ignored setBar events keep preview hidden", preview.hidden === true);
+art.emit("setBar", "played", 0.2, {type: "mousemove"});
+check("second drag shows again", preview.hidden === false && timeText.textContent === "02:00 / 10:00");
+win.emit("mouseup", {});
+check("mouse up hides preview", preview.hidden === true);
+
+art.emit("setBar", "played", 0.7, {type: "mousemove"});
+check("pending while a previous seek is stuck", previewVideo.currentTime === 360);
+previewVideo.emit("error", {});
+check("seek error applies pending and recovers", previewVideo.currentTime === 420);
+previewVideo.emit("seeked", {});
+art.emit("setBar", "played", 0.8, {type: "mousemove"});
+check("next seek works after error", previewVideo.currentTime === 480);
+art.emit("setBar", "played", 0.85, {type: "mousemove"});
+check("seek coalesced during next seek", previewVideo.currentTime === 480);
+previewVideo.emit("abort", {});
+check("seek abort applies pending", previewVideo.currentTime === 510);
+previewVideo.emit("seeked", {});
+art.emit("setBar", "played", 0.9, {type: "mousemove"});
+art.emit("setBar", "played", 0.95, {type: "mousemove"});
+check("timeout fallback waits while seeking", previewVideo.currentTime === 540);
+const pendingTimer = timers.find(timer => timer.ms === 1500);
+check("seek timeout scheduled", !!pendingTimer);
+if (pendingTimer) {
+  timers.splice(timers.indexOf(pendingTimer), 1);
+  pendingTimer.fn();
+}
+check("seek timeout applies latest pending target", previewVideo.currentTime === 570);
+previewVideo.emit("seeked", {});
+
+art.emit("destroy", {});
+check("destroy removes preview node", preview.parentNode === null && player.children.length === 0);
+check("destroy releases source", previewVideo.src === "" && previewVideo.loaded === true);
+check("destroy removes listeners", win.count("mouseup") === 0 && win.count("touchend") === 0 && doc.count("visibilitychange") === 0);
+check("destroy clears preview seek timer", timers.length === 0);
+
+const hlsInstances = [];
+function FakeHls(options) {
+  this.options = options;
+  this.handlers = {};
+  this.destroyed = false;
+  this.listened = false;
+  hlsInstances.push(this);
+}
+FakeHls.isSupported = () => true;
+FakeHls.Events = {ERROR: "error", MANIFEST_PARSED: "manifest"};
+FakeHls.prototype.on = function(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); };
+FakeHls.prototype.loadSource = function(url) { this.url = url; };
+FakeHls.prototype.attachMedia = function(video) { this.video = video; };
+FakeHls.prototype.destroy = function() { this.destroyed = true; };
+win.Hls = FakeHls;
+const hlsPlayer = makeNode("div");
+const hlsArt = makeArt({duration: 120}, hlsPlayer);
+setupWatchSeekPreview(hlsArt, {url: "/media/hls/master.m3u8", kind: "hls"});
+check("hls preview lazy", hlsInstances.length === 0);
+hlsArt.emit("setBar", "played", 0.5, {type: "touchmove"});
+check("hls adapter created on demand", hlsInstances.length === 1 && hlsInstances[0].options.enableWorker === false);
+check("hls source attached", hlsInstances[0].url === "/media/hls/master.m3u8" && hlsInstances[0].video === hlsPlayer.children[0].children[0].children[0]);
+check("hls time text", hlsPlayer.children[0].children[1].textContent === "01:00 / 02:00");
+hlsInstances[0].handlers.error[0]({}, {fatal: true});
+check("hls fatal destroys preview adapter", hlsInstances[0].destroyed === true);
+hlsArt.emit("setBar", "played", 0.6, {type: "touchmove"});
+check("hls preview retries on next scrub", hlsInstances.length === 2 && hlsInstances[1].url === "/media/hls/master.m3u8");
+hlsArt.emit("destroy", {});
+check("hls preview destroyed with player", hlsInstances[0].destroyed === true && hlsInstances[1].destroyed === true);
+
+if (failures) process.exit(1);
+console.log("watch seek preview behavior ok");
+'''
+    path = tmp_path / 'watch_seek_preview.js'
+    path.write_text(JS[start:end] + '\n' + harness, encoding='utf-8')
+    result = subprocess.run(
+        [node, str(path)],
+        capture_output=True, text=True, encoding='utf-8', timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_browse_filters_and_explore_wired():
     tables = _i18n_tables()
     for key, en_value, zh_value in (
@@ -1354,6 +1583,22 @@ def test_browse_filters_and_explore_wired():
         '.explore-row{',
     ):
         assert needle in CSS, needle
+
+
+def test_explore_rows_scroll_freely_without_snap_or_layout_jumps():
+    assert 'scroll-snap' not in CSS
+    match = re.search(r'\.explore-row\{([^}]*)\}', CSS)
+    assert match, 'explore-row rule missing'
+    rule = match.group(1)
+    for prop in (
+        'overflow-x:auto',
+        'overflow-y:hidden',
+        'overscroll-behavior-x:contain',
+        '-webkit-overflow-scrolling:touch',
+    ):
+        assert prop in rule, prop
+    assert '.explore-row .video-card{content-visibility:visible;contain-intrinsic-size:auto}' in CSS
+    assert '.explore-row .video-card{contain-intrinsic-size:260px}' not in CSS
 
 
 def test_watcher_tab_wired():

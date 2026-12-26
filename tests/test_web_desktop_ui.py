@@ -762,7 +762,16 @@ def test_watch_long_press_speed_wired():
         'const unbindTouchMove = () => {',
         'bindTouchMove();',
         'unbindTouchMove();',
-        'pressTimer = setTimeout(beginBoost, WATCH_LONG_PRESS_DELAY_MS);',
+        'pressTimer = setTimeout(() => beginBoost(true), WATCH_LONG_PRESS_DELAY_MS);',
+        'const onKeyDown = (event) => {',
+        'const onKeyUp = (event) => {',
+        'event.code === "ArrowRight" || event.key === "ArrowRight"',
+        'event.ctrlKey || event.altKey || event.metaKey || event.shiftKey',
+        'if (event.repeat || keyHeld) return;',
+        'document.addEventListener("keydown", onKeyDown, true);',
+        'document.addEventListener("keyup", onKeyUp, true);',
+        'document.removeEventListener("keydown", onKeyDown, true);',
+        'document.removeEventListener("keyup", onKeyUp, true);',
         'video.playbackRate = WATCH_LONG_PRESS_SPEED;',
         'video.playbackRate = previousRate;',
         'player.addEventListener("pointerdown", onPointerDown);',
@@ -884,6 +893,7 @@ function ev(extra) {
     clientX: 10, clientY: 10,
     preventDefault() { this.defaultPrevented = true; },
     stopPropagation() { this.stopped = true; },
+    stopImmediatePropagation() { this.immediateStopped = true; },
   }, extra);
 }
 let failures = 0;
@@ -993,8 +1003,59 @@ function check(name, ok) {
   advance(350);
   s.art.destroy();
   check("destroy restores rate", s.video.playbackRate === 1 && s.badge.hidden === true);
-  check("destroy removes listeners", s.player.count("pointerdown") === 0 && s.win.count("pointerup") === 0 && s.win.count("touchend") === 0);
+  check("destroy removes listeners", s.player.count("pointerdown") === 0 && s.win.count("pointerup") === 0 && s.win.count("touchend") === 0 && s.doc.count("keydown") === 0 && s.doc.count("keyup") === 0);
   check("destroy removes badge", s.badge.parentNode === null);
+}
+{
+  const s = setup();
+  const down = ev({code: "ArrowRight", key: "ArrowRight", target: {tagName: "BODY"}});
+  s.doc.emit("keydown", down);
+  check("holding arrow right boosts to 3x", s.video.playbackRate === 3 && s.badge.hidden === false);
+  check("arrow right prevents default and artplayer seek", down.defaultPrevented === true && down.immediateStopped === true);
+  const repeat = ev({code: "ArrowRight", key: "ArrowRight", target: {tagName: "BODY"}, repeat: true});
+  s.doc.emit("keydown", repeat);
+  check("arrow right repeat keeps boost", s.video.playbackRate === 3 && repeat.defaultPrevented === true && repeat.immediateStopped === true);
+  s.doc.emit("keyup", ev({code: "ArrowRight", key: "ArrowRight"}));
+  check("arrow right release restores rate", s.video.playbackRate === 1 && s.badge.hidden === true);
+}
+{
+  const s = setup({rate: 1.5});
+  s.doc.emit("keydown", ev({code: "ArrowRight", target: {tagName: "BODY"}}));
+  check("arrow right boosts from previous rate", s.video.playbackRate === 3);
+  s.doc.emit("keyup", ev({code: "ArrowRight"}));
+  check("arrow right restores previous rate", s.video.playbackRate === 1.5);
+}
+{
+  const s = setup({paused: true});
+  const down = ev({code: "ArrowRight", key: "ArrowRight", target: {tagName: "BODY"}});
+  s.doc.emit("keydown", down);
+  check("paused video leaves arrow right to artplayer", s.video.playbackRate === 1 && s.badge.hidden === true && !down.defaultPrevented && !down.immediateStopped);
+}
+{
+  const s = setup();
+  const altDown = ev({code: "ArrowRight", target: {tagName: "BODY"}, altKey: true});
+  s.doc.emit("keydown", altDown);
+  check("modifier arrow right ignored", s.video.playbackRate === 1 && !altDown.defaultPrevented && !altDown.immediateStopped);
+  const inputDown = ev({code: "ArrowRight", target: {tagName: "INPUT"}});
+  s.doc.emit("keydown", inputDown);
+  const editDown = ev({code: "ArrowRight", target: {tagName: "DIV", isContentEditable: true}});
+  s.doc.emit("keydown", editDown);
+  check("typing targets ignore arrow right", s.video.playbackRate === 1 && !inputDown.defaultPrevented && !editDown.defaultPrevented);
+}
+{
+  const s = setup();
+  s.doc.emit("keydown", ev({code: "ArrowRight", target: {tagName: "BODY"}}));
+  check("keyboard boost active before pause", s.video.playbackRate === 3);
+  s.video.emit("pause", {});
+  check("pause ends keyboard boost", s.video.playbackRate === 1 && s.badge.hidden === true);
+  s.doc.emit("keyup", ev({code: "ArrowRight"}));
+  check("keyup after pause is harmless", s.video.playbackRate === 1);
+  s.video.paused = false;
+  s.doc.emit("keydown", ev({code: "ArrowRight", target: {tagName: "BODY"}}));
+  check("keyboard boost works again after pause", s.video.playbackRate === 3);
+  s.win.emit("blur", {});
+  check("window blur ends keyboard boost", s.video.playbackRate === 1 && s.badge.hidden === true);
+  s.doc.emit("keyup", ev({code: "ArrowRight"}));
 }
 if (failures) process.exit(1);
 console.log("long-press behavior ok");
@@ -1287,6 +1348,9 @@ def test_watch_seek_preview_wired():
         'function setupWatchSeekPreview(art, source)',
         'setupWatchSeekPreview(art, source);',
         'art.on("setBar", onSetBar)',
+        'if (type === "hover" && event && event.type === "mouseleave")',
+        'if (type === "hover") {',
+        'if (event.type === "mousemove") showPreview(percentage, duration);',
         'event.type !== "mousemove" && event.type !== "touchmove" && event.type !== "pointermove"',
         'previewVideo.currentTime = target;',
         'watchSeekTime(target) + " / " + watchSeekTime(total)',
@@ -1430,7 +1494,7 @@ win.emit("touchend", {});
 check("touch end hides preview", preview.hidden === true);
 art.emit("setBar", "played", 0.2);
 art.emit("setBar", "played", 0.2, {type: "click"});
-art.emit("setBar", "hover", 0.2, {type: "mousemove"});
+art.emit("setBar", "loaded", 0.2, {type: "mousemove"});
 check("ignored setBar events keep preview hidden", preview.hidden === true);
 art.emit("setBar", "played", 0.2, {type: "mousemove"});
 check("second drag shows again", preview.hidden === false && timeText.textContent === "02:00 / 10:00");
@@ -1459,6 +1523,18 @@ if (pendingTimer) {
   pendingTimer.fn();
 }
 check("seek timeout applies latest pending target", previewVideo.currentTime === 570);
+previewVideo.emit("seeked", {});
+art.emit("setBar", "hover", 0.3, {type: "mousemove"});
+check("progress hover shows preview", preview.hidden === false && timeText.textContent === "03:00 / 10:00");
+check("progress hover seeks preview frame", previewVideo.currentTime === 180);
+art.emit("setBar", "hover", 0.4, {type: "mousemove"});
+check("progress hover updates time while seeking", timeText.textContent === "04:00 / 10:00");
+previewVideo.emit("seeked", {});
+check("progress hover applies latest frame", previewVideo.currentTime === 240);
+art.emit("setBar", "hover", 0, {type: "mouseleave"});
+check("progress mouseleave hides preview", preview.hidden === true);
+art.emit("setBar", "hover", 0, {type: "mousemove"});
+check("progress hover at zero still shows preview", preview.hidden === false && timeText.textContent === "00:00 / 10:00");
 previewVideo.emit("seeked", {});
 
 art.emit("destroy", {});

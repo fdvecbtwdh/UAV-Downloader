@@ -4917,10 +4917,19 @@ function setupWatchSeekPreview(art, source) {
   };
 
   const onSetBar = (type, percentage, event) => {
-    if (type !== "played" || !event) return;
-    if (event.type !== "mousemove" && event.type !== "touchmove" && event.type !== "pointermove") return;
+    if (type === "hover" && event && event.type === "mouseleave") {
+      hidePreview();
+      return;
+    }
+    if (!event) return;
     const duration = Number(video.duration);
     if (!Number.isFinite(duration) || duration <= 0) return;
+    if (type === "hover") {
+      if (event.type === "mousemove") showPreview(percentage, duration);
+      return;
+    }
+    if (type !== "played") return;
+    if (event.type !== "mousemove" && event.type !== "touchmove" && event.type !== "pointermove") return;
     showPreview(percentage, duration);
   };
 
@@ -5004,6 +5013,8 @@ function setupWatchLongPressSpeed(art) {
   let previousRate = 1;
   let suppressClick = false;
   let touchMoveBound = false;
+  let keyHeld = false;
+  let keyBoosted = false;
 
   const clearPressTimer = () => {
     if (pressTimer !== null) {
@@ -5041,14 +5052,14 @@ function setupWatchLongPressSpeed(art) {
     try { video.playbackRate = previousRate; } catch (_error) {}
   };
 
-  const beginBoost = () => {
+  const beginBoost = (fromPointer) => {
     pressTimer = null;
     if (boosted) return;
     if (video.paused || video.ended) { endBoost(); return; }
     const rate = Number(video.playbackRate);
     previousRate = Number.isFinite(rate) && rate > 0 ? rate : 1;
     boosted = true;
-    suppressClick = true;
+    if (fromPointer) suppressClick = true;
     badge.textContent = t("watchSpeedBoost");
     badge.hidden = false;
     try { video.playbackRate = WATCH_LONG_PRESS_SPEED; } catch (_error) {}
@@ -5065,7 +5076,7 @@ function setupWatchLongPressSpeed(art) {
     startY = event.clientY;
     clearPressTimer();
     bindTouchMove();
-    pressTimer = setTimeout(beginBoost, WATCH_LONG_PRESS_DELAY_MS);
+    pressTimer = setTimeout(() => beginBoost(true), WATCH_LONG_PRESS_DELAY_MS);
   };
 
   const onPointerMove = (event) => {
@@ -5103,7 +5114,53 @@ function setupWatchLongPressSpeed(art) {
     event.stopPropagation();
   };
 
-  const onVideoStop = () => { endBoost(); };
+  const onVideoStop = () => {
+    keyHeld = false;
+    keyBoosted = false;
+    endBoost();
+  };
+
+  const isArrowRight = (event) => !!event && (event.code === "ArrowRight" || event.key === "ArrowRight");
+  const isTypingTarget = (target) => {
+    if (!target || !target.tagName) return false;
+    const tag = String(target.tagName).toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (target.isContentEditable === true) return true;
+    if (typeof target.getAttribute !== "function") return false;
+    try {
+      const editable = target.getAttribute("contenteditable");
+      return editable === "" || editable === "true";
+    } catch (_error) {
+      return false;
+    }
+  };
+
+  const onKeyDown = (event) => {
+    if (!isArrowRight(event)) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (isTypingTarget(event.target)) return;
+    if (video.paused || video.ended) return;
+    event.preventDefault();
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    else if (typeof event.stopPropagation === "function") event.stopPropagation();
+    if (event.repeat || keyHeld) return;
+    keyHeld = true;
+    if (boosted) {
+      keyBoosted = false;
+      return;
+    }
+    beginBoost(false);
+    keyBoosted = boosted;
+  };
+
+  const onKeyUp = (event) => {
+    if (!isArrowRight(event)) return;
+    if (!keyHeld && !keyBoosted) return;
+    keyHeld = false;
+    if (!keyBoosted) return;
+    keyBoosted = false;
+    endBoost();
+  };
 
   player.addEventListener("pointerdown", onPointerDown);
   player.addEventListener("pointermove", onPointerMove);
@@ -5118,8 +5175,12 @@ function setupWatchLongPressSpeed(art) {
   video.addEventListener("pause", onVideoStop);
   video.addEventListener("ended", onVideoStop);
   document.addEventListener("visibilitychange", onVideoStop);
+  document.addEventListener("keydown", onKeyDown, true);
+  document.addEventListener("keyup", onKeyUp, true);
 
   const cleanup = () => {
+    keyHeld = false;
+    keyBoosted = false;
     endBoost();
     player.removeEventListener("pointerdown", onPointerDown);
     player.removeEventListener("pointermove", onPointerMove);
@@ -5135,6 +5196,8 @@ function setupWatchLongPressSpeed(art) {
     video.removeEventListener("pause", onVideoStop);
     video.removeEventListener("ended", onVideoStop);
     document.removeEventListener("visibilitychange", onVideoStop);
+    document.removeEventListener("keydown", onKeyDown, true);
+    document.removeEventListener("keyup", onKeyUp, true);
     if (badge.parentNode) badge.parentNode.removeChild(badge);
   };
   if (typeof art.on === "function") art.on("destroy", cleanup);

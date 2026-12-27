@@ -116,6 +116,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(Path(SPECPATH) / 'UAV_Browser.ico'),
     version='UAV_Browser.version',
 )
 

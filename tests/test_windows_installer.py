@@ -24,6 +24,22 @@ def test_installer_script_is_ascii_and_present():
     assert '!ifndef SOURCE_DIR' in text
 
 
+def test_app_icon_is_valid_and_wired_into_exe_and_installer():
+    icon = NSIS.parent / 'UAV_Browser.ico'
+    assert icon.is_file()
+    data = icon.read_bytes()
+    assert data[:4] == b'\x00\x00\x01\x00'  # ICO magic (reserved=0, type=1)
+    assert len(data) > 5_000
+
+    spec = (NSIS.parent / 'UAV_Browser.spec').read_text(encoding='utf-8')
+    assert 'UAV_Browser.ico' in spec
+    assert 'icon=' in spec
+
+    text = NSIS.read_text(encoding='utf-8')
+    assert '!define MUI_ICON "${__FILEDIR__}\\UAV_Browser.ico"' in text
+    assert '!define MUI_UNICON "${__FILEDIR__}\\UAV_Browser.ico"' in text
+
+
 def test_installer_is_per_user_writable_for_auto_update():
     text = NSIS.read_text(encoding='utf-8')
     assert 'Unicode true' in text

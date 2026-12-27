@@ -58,6 +58,8 @@ VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "Apache-2.0; see LICENSE and THIRD_PARTY_NOTICES.md"
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${__FILEDIR__}\UAV_Browser.ico"
+!define MUI_UNICON "${__FILEDIR__}\UAV_Browser.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Run ${PRODUCT_NAME}"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDir

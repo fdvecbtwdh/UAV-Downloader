@@ -11,7 +11,7 @@ from uav_downloader import core, subtitles
 
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRY_POINTS = ('browse.py', 'watch.py')
+ENTRY_POINTS = ('browse.py',)
 ENTRYPOINT_ROOT = ROOT / 'src' / 'uav_downloader' / 'entrypoints'
 GUI_IMPORT_PREFIXES = {
     'uav_downloader.apps',

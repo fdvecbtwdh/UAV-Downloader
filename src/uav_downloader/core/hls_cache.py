@@ -102,11 +102,19 @@ def select_cache(folder, slug, target, digest, count):
                 if ordinary is False:
                     raise ValueError('Unsafe previous transfer directory')
                 if ordinary:
-                    for entry in previous.iterdir():
-                        idx = re.fullmatch(r'([0-9]{6,})\.mp4(?:\.part)?', entry.name)
-                        if idx and int(idx[1]) < old[2] and idx[1] == f'{int(idx[1]):06d}':
-                            entry.unlink()
-                    if not any(previous.iterdir()):
+                    # Single directory pass: retire only numbered generations
+                    # below the previous cursor, then remove an empty folder.
+                    remaining = False
+                    with os.scandir(previous) as entries:
+                        for entry in entries:
+                            idx = re.fullmatch(
+                                r'([0-9]{6,})\.mp4(?:\.part)?', entry.name)
+                            if (idx and int(idx[1]) < old[2]
+                                    and idx[1] == f'{int(idx[1]):06d}'):
+                                os.unlink(entry.path)
+                            else:
+                                remaining = True
+                    if not remaining:
                         previous.rmdir()
             if directory.exists() and (not plain_dir(directory) or any(directory.iterdir())):
                 raise ValueError('Refusing to adopt an unowned segment cache')

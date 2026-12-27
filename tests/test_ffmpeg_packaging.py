@@ -94,7 +94,7 @@ def test_mismatched_build_is_rejected(fake_bundle, monkeypatch, change):
 
 
 def test_both_specs_and_workflow_require_source_bundle():
-    for app in ('Browser', 'Watcher'):
+    for app in ('Browser',):
         text = (ROOT / f'packaging/windows/UAV_{app}.spec').read_text()
         assert 'reviewed_bundle()' in text
         assert 'prepare_inputs(datas, binaries, ffmpeg_bundle)' in text

@@ -1,16 +1,18 @@
 """Watch history storage for the desktop UI.
 
-A small JSON list of recently opened videos, stored next to the download
-queue (``watch_history.json``). Entries are de-duplicated by URL, newest
-first, capped at ``MAX_HISTORY`` items, and written atomically.
+Entries are de-duplicated by URL, newest first and capped at ``MAX_HISTORY``.
+The live store is a SQLite database (WAL) derived from the legacy
+``watch_history.json`` path; an existing JSON file is imported as a migration
+source when the database does not exist yet.
 """
 from __future__ import annotations
 
 import json
 import os
-import tempfile
 import threading
 import time
+
+from uav_downloader.core import state_db
 
 HISTORY_FILENAME = 'watch_history.json'
 MAX_HISTORY = 300
@@ -21,6 +23,13 @@ MAX_THUMBNAIL = 2048
 MAX_DURATION = 64
 
 _path_lock = threading.Lock()
+_SCHEMA = (
+    'CREATE TABLE IF NOT EXISTS history_items ('
+    'position INTEGER NOT NULL, '
+    'url TEXT PRIMARY KEY, '
+    'watched_at REAL NOT NULL, '
+    'payload TEXT NOT NULL)',
+)
 
 
 def _clean_text(value, limit) -> str:
@@ -54,18 +63,10 @@ def _clean_entry(raw):
     }
 
 
-def load_history(path) -> list:
-    try:
-        with open(path, 'r', encoding='utf-8') as handle:
-            data = json.load(handle)
-    except Exception:
-        return []
-    raw_items = data.get('items') if isinstance(data, dict) else None
-    if not isinstance(raw_items, list):
-        return []
+def _clean_items(raw_items) -> list:
     items = []
     seen = set()
-    for raw in raw_items:
+    for raw in raw_items or []:
         entry = _clean_entry(raw)
         if entry is None or entry['url'] in seen:
             continue
@@ -76,27 +77,64 @@ def load_history(path) -> list:
     return items
 
 
-def _save_history(path, items) -> None:
-    tmp_path = None
+def _load_legacy_json(path) -> list:
     try:
-        directory = os.path.dirname(os.path.abspath(path)) or '.'
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(
-            prefix='.watch_history.', suffix='.tmp', dir=directory)
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            json.dump({'version': 1, 'items': items}, handle,
-                      ensure_ascii=False, indent=2)
-        os.replace(tmp_path, path)
-        tmp_path = None
+        with open(path, 'r', encoding='utf-8') as handle:
+            data = json.load(handle)
+    except Exception:
+        return []
+    raw_items = data.get('items') if isinstance(data, dict) else None
+    if not isinstance(raw_items, list):
+        return []
+    return _clean_items(raw_items)
+
+
+def load_history(path) -> list:
+    db_path = state_db.db_path_for(path)
+    if os.path.exists(db_path):
+        conn = None
+        try:
+            conn = state_db.connect(db_path)
+            rows = conn.execute(
+                'SELECT payload FROM history_items ORDER BY position'
+            ).fetchall()
+        except Exception:
+            return []
+        finally:
+            state_db.close_quietly(conn)
+        raw_items = []
+        for (payload,) in rows:
+            try:
+                raw_items.append(json.loads(payload))
+            except Exception:
+                continue
+        return _clean_items(raw_items)
+    return _load_legacy_json(path)
+
+
+def _save_history(path, items) -> None:
+    conn = None
+    try:
+        db_path = state_db.db_path_for(path)
+        with state_db.WRITE_LOCK:
+            conn = state_db.connect(db_path)
+            conn.executescript(_SCHEMA[0])
+            with conn:
+                conn.execute('DELETE FROM history_items')
+                conn.executemany(
+                    'INSERT INTO history_items(position, url, watched_at, payload) '
+                    'VALUES (?, ?, ?, ?)',
+                    [
+                        (index, item['url'], item['watched_at'], json.dumps(
+                            item, ensure_ascii=False))
+                        for index, item in enumerate(items)
+                    ],
+                )
     except Exception:
         # A read-only location must never break the history endpoint.
         pass
     finally:
-        if tmp_path:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+        state_db.close_quietly(conn)
 
 
 def record_history(path, *, url, title='', site='', thumbnail='',

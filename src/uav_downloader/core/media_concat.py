@@ -335,7 +335,6 @@ def _copy(source, target, check):
                 break
             out.write(block)
         out.flush()
-        os.fsync(out.fileno())
 
 
 def concat_mp4(inputs, output, *, ffmpeg, cancel_check=None):
@@ -421,12 +420,14 @@ def concat_mp4(inputs, output, *, ffmpeg, cancel_check=None):
                                 break
                             out.write(block)
                         out.flush()
-                        os.fsync(out.fileno())
                 except BaseException:
                     if created:
                         output.unlink(missing_ok=True)
                     raise
             _cancel(cancel_check)
+            # Sync the finished output once regardless of episode count.
+            with output.open('r+b') as synced:
+                os.fsync(synced.fileno())
     except FileExistsError:
         raise MediaConcatError('Collection staging output already exists') from None
     except OSError as exc:

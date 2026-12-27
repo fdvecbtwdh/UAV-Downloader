@@ -1333,7 +1333,8 @@ def test_downloads_add_fake_manager_and_validation(service_factory,
         assert status_bad == 400, payload
 
 
-def test_downloads_add_real_manager_persists_csv(tmp_path, server_factory):
+def test_downloads_add_real_manager_persists_queue_store(tmp_path, server_factory):
+    from uav_downloader.apps.browse import DownloadManager
     service = DesktopService(
         dest=str(tmp_path / 'dl'), csv_path=str(tmp_path / 'q.csv'))
     try:
@@ -1348,9 +1349,10 @@ def test_downloads_add_real_manager_persists_csv(tmp_path, server_factory):
         assert item['url'] == URL
         assert item['state'] == '等待中'
         csv_path = tmp_path / 'q.csv'
-        assert csv_path.exists()
-        saved = csv_path.read_text(encoding='utf-8')
-        assert URL in saved
+        assert (tmp_path / 'q.sqlite3').exists()
+        restored = DownloadManager()
+        restored.load_csv(str(csv_path))
+        assert [entry.url for entry in restored.get_items()] == [URL]
     finally:
         service.shutdown()
 

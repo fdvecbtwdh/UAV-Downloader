@@ -28,9 +28,7 @@ def test_product_identity_and_release_channels_are_centralized():
 
 def test_release_assets_are_uav_first_with_two_transition_aliases():
     assert metadata.release_asset_candidates("browse") == (
-        "UAV_Browser.exe",
-        "ALOS_Browse.exe",
-        "JableTV_Modern.exe",
+        "UAV_Browser.zip",
     )
     assert metadata.release_asset_candidates("watch") == (
         "UAV_Watcher.exe",
@@ -110,7 +108,7 @@ def test_runtime_source_and_entrypoints_use_only_the_uav_namespace():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'name = "uav-downloader"' in pyproject
     assert 'uav-browser = "uav_downloader.entrypoints.browse:main"' in pyproject
-    assert 'uav-watcher = "uav_downloader.entrypoints.watch:main"' in pyproject
+    assert 'uav-watcher = "uav_downloader.entrypoints.watch:main"' not in pyproject
     assert "alos =" not in pyproject.lower()
     assert list(ROOT.glob("*.py")) == []
 
@@ -125,8 +123,8 @@ def test_visible_runtime_branding_contains_uav_and_not_alos():
     assert crashlog._app_version() == metadata.VERSION
     assert "ALOS — Crash" not in source
     assert "INTERACTIVE DOWNLOADER  /  ALOS" not in browse
-    assert "UAV DOWNLOADER  /  BROWSER" in browse
     for strings in locales.STRINGS.values():
+        assert strings["app_brand_1"] == "UAV Browser"
         for key in (
             "app_brand_1",
             "app_full_name",
@@ -142,9 +140,9 @@ def test_canonical_windows_packaging_uses_uav_names():
     for name in (
         "UAV_Browser.spec",
         "UAV_Browser.version",
-        "UAV_Watcher.spec",
-        "UAV_Watcher.version",
     ):
         assert (packaging / name).is_file()
+    assert not (packaging / "UAV_Watcher.spec").exists()
+    assert not (packaging / "UAV_Watcher.version").exists()
     assert not list(packaging.glob("ALOS_*.spec"))
     assert not list(packaging.glob("ALOS_*.version"))

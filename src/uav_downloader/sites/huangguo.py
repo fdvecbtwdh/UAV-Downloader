@@ -22,7 +22,8 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urljoin, urlsplit
 
 import requests
-from bs4 import BeautifulSoup
+
+from uav_downloader.sites.htmlparse import make_soup
 
 from uav_downloader.core import config
 from uav_downloader.core.ssl import SharedSSLAdapter
@@ -345,7 +346,7 @@ def _page_soup(url):
                 raise ValueError('Huangguo page exceeds metadata limit')
             chunks.append(chunk)
         body = b''.join(chunks)
-        soup = BeautifulSoup(body, 'html.parser')
+        soup = make_soup(body)
         title = soup.title.get_text(' ', strip=True).lower() if soup.title else ''
         if 'just a moment' in title or soup.select_one('#challenge-form'):
             raise MirrorsBlockedError('Huangguo requires manual public-site verification')

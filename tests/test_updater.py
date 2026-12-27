@@ -67,29 +67,23 @@ def test_is_newer_is_numeric_not_lexical():
     assert updater.is_newer('v2.6.0', '2.5.99') is True
 
 
-def test_updater_prefers_uav_asset_and_accepts_transition_aliases():
-    canonical = {
+def test_updater_uses_onedir_zip_asset():
+    zip_info = {
+        'assets': {
+            'UAV_Browser.zip': 'https://example.invalid/uav.zip',
+        },
+    }
+    legacy_exe = {
         'assets': {
             'UAV_Browser.exe': 'https://example.invalid/uav.exe',
             'ALOS_Browse.exe': 'https://example.invalid/alos.exe',
-            'JableTV_Modern.exe': 'https://example.invalid/jable.exe',
-        },
-    }
-    alos_only = {
-        'assets': {
-            'ALOS_Browse.exe': 'https://example.invalid/alos.exe',
-            'JableTV_Modern.exe': 'https://example.invalid/jable.exe',
-        },
-    }
-    jable_only = {
-        'assets': {
-            'JableTV_Modern.exe': 'https://example.invalid/jable.exe',
         },
     }
 
-    assert updater.find_asset_url(canonical, 'browse').endswith('/uav.exe')
-    assert updater.find_asset_url(alos_only, 'browse').endswith('/alos.exe')
-    assert updater.find_asset_url(jable_only, 'browse').endswith('/jable.exe')
+    assert updater.find_asset_url(zip_info, 'browse').endswith('/uav.zip')
+    # Old single-file exe assets are not installable by the onedir updater.
+    assert updater.find_asset_url(legacy_exe, 'browse') == ''
+    assert updater.update_archive_name() == 'UAV_Browser.zip'
 
 
 class _FakeResp:
@@ -431,56 +425,139 @@ def test_download_asset_rejects_expected_sha256_mismatch(monkeypatch, tmp_path):
     assert not (tmp_path / 'update.exe.part').exists()
 
 
-def test_staged_update_path_uses_executable_dir_when_frozen(monkeypatch, tmp_path):
-    exe_dir = tmp_path / 'app'
-    exe_dir.mkdir()
+def _install_frozen_paths(monkeypatch, tmp_path):
+    app_dir = tmp_path / 'UAV Downloader'
+    app_dir.mkdir(exist_ok=True)
+    exe = app_dir / 'UAV_Browser.exe'
+    exe.write_bytes(b'MZ')
     tmp_dir = tmp_path / 'tmp'
-    tmp_dir.mkdir()
+    tmp_dir.mkdir(exist_ok=True)
     monkeypatch.setattr(updater, 'is_frozen', lambda: True)
-    monkeypatch.setattr(updater, 'current_exe_name', lambda: 'UAV_Browser.exe')
-    monkeypatch.setattr(updater.sys, 'executable', str(exe_dir / 'UAV_Browser.exe'))
+    monkeypatch.setattr(updater.sys, 'executable', str(exe))
     monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_dir))
+    return app_dir, exe, tmp_dir
+
+
+def _make_payload(root, name='payload'):
+    payload = root / name
+    (payload / '_internal').mkdir(parents=True, exist_ok=True)
+    (payload / 'UAV_Browser.exe').write_bytes(b'MZ' + b'x' * 32)
+    (payload / '_internal' / 'python312.dll').write_bytes(b'dll')
+    return payload
+
+
+def _make_update_zip(zip_path, wrapper='UAV_Browser'):
+    import zipfile
+    with zipfile.ZipFile(zip_path, 'w') as zf:
+        prefix = f'{wrapper}/' if wrapper else ''
+        zf.writestr(prefix + 'UAV_Browser.exe', b'MZ' + b'x' * 64)
+        zf.writestr(prefix + '_internal/python312.dll', b'dll')
+        zf.writestr(prefix + '_internal/base_library.zip', b'PK\x03\x04')
+    return zip_path
+
+
+def test_staged_update_path_uses_sibling_staging_dir_when_frozen(monkeypatch, tmp_path):
+    app_dir, _exe, tmp_dir = _install_frozen_paths(monkeypatch, tmp_path)
     path = updater.staged_update_path()
-    assert path == str(exe_dir / 'UAV_Browser.exe.new')
-    assert path.endswith('.new')
-    assert not os.path.exists(path)
+    expected_root = tmp_path / '.uav-update-UAV Downloader'
+    assert path == str(expected_root / 'UAV_Browser.zip')
+    assert expected_root.is_dir()
+    assert updater.staged_payload_dir() == str(expected_root / 'payload')
+    assert updater.validate_payload_dir(str(expected_root / 'payload')) is False
 
 
 def test_staged_update_path_falls_back_to_tempdir(monkeypatch, tmp_path):
-    missing_dir = tmp_path / 'missing'
+    blocker = tmp_path / 'blocker'
+    blocker.write_text('not a directory', encoding='utf-8')
     tmp_dir = tmp_path / 'tmp'
     tmp_dir.mkdir()
     monkeypatch.setattr(updater, 'is_frozen', lambda: True)
-    monkeypatch.setattr(updater, 'current_exe_name', lambda: 'UAV_Browser.exe')
     monkeypatch.setattr(
-        updater.sys, 'executable', str(missing_dir / 'UAV_Browser.exe'))
+        updater.sys, 'executable', str(blocker / 'app' / 'UAV_Browser.exe'))
     monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_dir))
-    path = updater.staged_update_path()
-    assert path == str(tmp_dir / 'UAV_Browser.exe.new')
+    assert updater.staged_update_path() == str(
+        tmp_dir / 'uav-update-staging' / 'UAV_Browser.zip')
 
 
 def test_staged_update_path_unfrozen_uses_tempdir(monkeypatch, tmp_path):
     tmp_dir = tmp_path / 'tmp'
     tmp_dir.mkdir()
     monkeypatch.setattr(updater, 'is_frozen', lambda: False)
-    monkeypatch.setattr(updater, 'current_exe_name', lambda: 'UAV_Browser.exe')
     monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_dir))
-    assert updater.staged_update_path() == str(tmp_dir / 'UAV_Browser.exe.new')
+    assert updater.staged_update_path() == str(
+        tmp_dir / 'uav-update-staging' / 'UAV_Browser.zip')
 
-def test_apply_update_and_restart_resets_pyinstaller_environment(monkeypatch, tmp_path):
-    exe = tmp_path / 'UAV_Browser.exe'
-    exe.write_bytes(b'old')
-    staged = tmp_path / 'UAV_Browser.exe.new'
-    staged.write_bytes(b'new')
-    monkeypatch.setattr(updater, 'is_frozen', lambda: True)
-    monkeypatch.setattr(updater.sys, 'executable', str(exe))
-    monkeypatch.setattr(updater.tempfile, 'gettempdir', lambda: str(tmp_path))
+
+def test_download_asset_validates_zip_magic_and_floor(monkeypatch, tmp_path):
+    payload = b'PK\x03\x04' + b'\x00' * 1_000_001
+    _patch_session(monkeypatch, _FakeResp(chunks=[payload]))
+    dest = tmp_path / 'UAV_Browser.zip'
+    assert updater.download_asset(
+        'https://example.invalid/UAV_Browser.zip', str(dest)) is True
+    assert dest.read_bytes() == payload
+
+    _patch_session(monkeypatch, _FakeResp(chunks=[b'MZ' + b'\x00' * 1_000_001]))
+    wrong_magic = tmp_path / 'wrong.zip'
+    assert updater.download_asset(
+        'https://example.invalid/UAV_Browser.zip', str(wrong_magic)) is False
+    assert not wrong_magic.exists()
+
+    _patch_session(monkeypatch, _FakeResp(chunks=[b'PK\x03\x04' + b'\x00' * 1000]))
+    tiny = tmp_path / 'tiny.zip'
+    assert updater.download_asset(
+        'https://example.invalid/UAV_Browser.zip', str(tiny)) is False
+    assert not tiny.exists()
+
+
+def test_extract_update_archive_stages_payload_and_pending_marker(monkeypatch, tmp_path):
+    _install_frozen_paths(monkeypatch, tmp_path)
+    zip_path = _make_update_zip(tmp_path / 'UAV_Browser.zip', 'UAV_Browser')
+    payload = updater.extract_update_archive(
+        str(zip_path), {'tag': 'auto-24', 'version': 'auto-24', 'build': 24})
+    assert payload == updater.staged_payload_dir()
+    assert updater.validate_payload_dir(payload)
+    assert (tmp_path / 'UAV Downloader' / 'UAV_Browser.exe').is_file()
+    pending = updater.pending_update()
+    assert pending is not None
+    assert pending['build'] == 24
+    assert pending['payload_dir'] == payload
+
+    updater.clear_pending_update()
+    assert updater.pending_update() is None
+
+
+def test_extract_update_archive_accepts_root_level_entries(monkeypatch, tmp_path):
+    _install_frozen_paths(monkeypatch, tmp_path)
+    zip_path = _make_update_zip(tmp_path / 'UAV_Browser.zip', wrapper='')
+    payload = updater.extract_update_archive(str(zip_path))
+    assert updater.validate_payload_dir(payload)
+
+
+def test_extract_update_archive_rejects_traversal_and_non_payload(monkeypatch, tmp_path):
+    import zipfile
+    _install_frozen_paths(monkeypatch, tmp_path)
+    evil = tmp_path / 'evil.zip'
+    with zipfile.ZipFile(evil, 'w') as zf:
+        zf.writestr('../evil.txt', b'x')
+    assert updater.extract_update_archive(str(evil)) == ''
+    assert updater.pending_update() is None
+
+    junk = tmp_path / 'junk.zip'
+    with zipfile.ZipFile(junk, 'w') as zf:
+        zf.writestr('readme.txt', b'not an app')
+    assert updater.extract_update_archive(str(junk)) == ''
+    assert updater.pending_update() is None
+
+
+def test_apply_update_and_restart_launches_external_swap_script(monkeypatch, tmp_path):
+    _app_dir, exe, _tmp_dir = _install_frozen_paths(monkeypatch, tmp_path)
+    payload = _make_payload(tmp_path)
     monkeypatch.setenv('_PYI_APPLICATION_HOME_DIR', str(tmp_path / '_MEI287002'))
     monkeypatch.setenv('_PYI_PARENT_PROCESS_LEVEL', '1')
-    monkeypatch.setenv('_PYI_ARCHIVE_FILE', str(exe))
-    monkeypatch.setenv('_PYI_SPLASH_IPC', 'legacy')
     monkeypatch.setenv('PYINSTALLER_RESET_ENVIRONMENT', '0')
     monkeypatch.setenv('UAV_TEST_KEEP_ENV', 'keep-me')
+    monkeypatch.setattr(
+        updater.sys, 'argv', ['UAV_Browser.exe', '--url', 'https://example.test/x'])
     captured = {}
 
     class FakePopen:
@@ -489,14 +566,23 @@ def test_apply_update_and_restart_resets_pyinstaller_environment(monkeypatch, tm
             captured['kwargs'] = kwargs
 
     monkeypatch.setattr(updater.subprocess, 'Popen', FakePopen)
-    assert updater.apply_update_and_restart(str(staged)) is True
+    assert updater.apply_update_and_restart(str(payload)) is True
+    args = captured['args']
+    assert args[0] == 'powershell.exe'
+    assert '-File' in args
+    script_path = args[args.index('-File') + 1]
+    assert script_path.endswith('.ps1') and os.path.exists(script_path)
     env = captured['kwargs']['env']
     assert env['PYINSTALLER_RESET_ENVIRONMENT'] == '1'
     assert env['UAV_TEST_KEEP_ENV'] == 'keep-me'
     assert not [key for key in env if key.upper().startswith('_PYI_')]
     # The running process environment must not be mutated for unrelated work.
     assert '_PYI_APPLICATION_HOME_DIR' in os.environ
-    bat = tmp_path / f'uav_update_{os.getpid()}.bat'
-    assert bat.exists()
-    text = bat.read_text(encoding='mbcs' if os.name == 'nt' else 'utf-8', errors='replace')
-    assert str(staged) in text and str(exe) in text
+    text = open(script_path, encoding='utf-8-sig').read()
+    assert str(exe.parent) in text
+    assert str(payload) in text
+    assert '[System.IO.Directory]::Move(' in text
+    assert 'Start-Process' in text
+    assert '.uav-watcher' in text
+    assert "'--url'" in text and 'https://example.test/x' in text
+    assert updater.apply_update_and_restart(str(tmp_path / 'missing')) is False

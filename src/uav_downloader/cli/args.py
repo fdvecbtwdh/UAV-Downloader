@@ -33,9 +33,6 @@ def get_parser():
         default=None, metavar="N",
         help="Maximum segment download workers per video (1-16)")
     parser.add_argument(
-        "--ui", choices=("web", "tk"), default=None,
-        help="Browser GUI frontend: web (default, HTML window) or legacy Tk")
-    parser.add_argument(
         "--mode", choices=("auto", "window", "browser"), default=None,
         help="Web GUI shell: window (pywebview), browser (default browser) or auto (default)")
 

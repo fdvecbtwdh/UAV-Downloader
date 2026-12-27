@@ -31,6 +31,8 @@ def test_installer_is_per_user_writable_for_auto_update():
     assert 'InstallDir "$LOCALAPPDATA\\Programs\\UAV Downloader"' in text
     assert 'InstallDirRegKey HKCU' in text
     assert 'UAV_Browser.exe' in text
+    assert 'File /r "${SOURCE_DIR}\\UAV_Browser\\*.*"' in text
+    assert 'RMDir /r "$INSTDIR\\_internal"' in text
     assert 'WriteUninstaller "$INSTDIR\\Uninstall.exe"' in text
     assert 'CreateShortcut' in text
     assert 'Desktop shortcut' in text
@@ -74,7 +76,11 @@ def test_desktop_shortcut_is_optional_and_tracked_for_uninstall():
 
 def test_uninstaller_does_not_delete_user_data_recursively():
     text = NSIS.read_text(encoding='utf-8')
-    assert 'RMDir /r' not in text
+    # Only the app's own _internal payload may be removed recursively; the
+    # install directory itself is removed non-recursively so user files
+    # (e.g. a .uav-watcher state folder or downloads) survive.
+    assert 'RMDir /r "$INSTDIR"' not in text
+    assert text.count('RMDir /r "$INSTDIR\\_internal"') == 2
     assert re.search(r'^\s*RMDir "\$INSTDIR"\s*$', text, re.MULTILINE)
     assert '${PRODUCT_EXE}.new' in text
     assert 'Delete "$INSTDIR\\LICENSE"' in text
@@ -113,6 +119,11 @@ def test_workflow_builds_and_checksums_installer():
     upload_index = names.index('Upload Windows executables')
     assert build_index < installer_index < checksum_index < verify_index < attest_index < upload_index
 
+    build_script = steps[build_index].get('run', '')
+    assert 'dist\\UAV_Browser\\UAV_Browser.exe' in build_script
+    assert 'Compress-Archive' in build_script
+    assert 'dist\\UAV_Browser.zip' in build_script
+
     installer_script = steps[installer_index].get('run', '')
     assert 'choco install nsis --version=3.13.0' in installer_script
     assert 'makensis' in installer_script
@@ -123,17 +134,20 @@ def test_workflow_builds_and_checksums_installer():
     assert 'UAV_Browser_Setup.exe' in installer_script
 
     checksum_script = steps[checksum_index].get('run', '')
-    assert 'UAV_Browser.exe' in checksum_script
+    assert 'UAV_Browser.zip' in checksum_script
     assert 'UAV_Browser_Setup.exe' in checksum_script
     assert 'UAV_FFmpeg_7.1_Corresponding_Source.tar.xz' in checksum_script
 
     verify_script = steps[verify_index].get('run', '')
     assert 'dist\\UAV_Browser_Setup.exe' in verify_script
+    assert 'dist\\UAV_Browser\\UAV_Browser.exe' in verify_script
 
     attest = steps[attest_index].get('with', {})
+    assert 'dist/UAV_Browser.zip' in attest.get('subject-path', '')
     assert 'dist/UAV_Browser_Setup.exe' in attest.get('subject-path', '')
 
     upload = steps[upload_index].get('with', {})
+    assert 'dist/UAV_Browser.zip' in upload.get('path', '')
     assert 'dist/UAV_Browser_Setup.exe' in upload.get('path', '')
 
 

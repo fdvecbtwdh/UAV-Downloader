@@ -4,11 +4,12 @@
 ;   makensis /DPRODUCT_VERSION=4.0.0 /DSOURCE_DIR=<repo>\dist ^
 ;     /DOUTPUT_FILE=<repo>\dist\UAV_Browser_Setup.exe packaging\windows\UAV_Browser.nsi
 ;
-; The installer deploys the same single-file UAV_Browser.exe as the portable
-; release under %LOCALAPPDATA%\Programs\UAV Downloader (per-user, no admin
-; rights needed), creates Start Menu and optional Desktop shortcuts, and
-; registers an uninstaller. The install directory stays writable by the user,
-; so the built-in auto-updater can replace UAV_Browser.exe in place.
+; The installer deploys the same onedir build as the portable zip
+; (UAV_Browser\UAV_Browser.exe + UAV_Browser\_internal\) directly under
+; %LOCALAPPDATA%\Programs\UAV Downloader (per-user, no admin rights needed),
+; creates Start Menu and optional Desktop shortcuts, and registers an
+; uninstaller. The install directory stays writable by the user, so the
+; built-in auto-updater can replace the folder after a restart.
 
 Unicode true
 ManifestDPIAware true
@@ -111,7 +112,10 @@ Section "Application" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   !insertmacro StopInstalledCopy
-  File "${SOURCE_DIR}\${PRODUCT_EXE}"
+  ; Replace the previous onedir payload so removed files from an older build
+  ; cannot linger; user-created files outside _internal are left untouched.
+  RMDir /r "$INSTDIR\_internal"
+  File /r "${SOURCE_DIR}\UAV_Browser\*.*"
   File "${SOURCE_DIR}\..\LICENSE"
   File "${SOURCE_DIR}\..\THIRD_PARTY_NOTICES.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -159,16 +163,18 @@ SectionEnd
 
 Section "Uninstall"
   !insertmacro StopInstalledCopy
-  ; Remove updater leftovers as well as the installed files.
+  ; Remove updater leftovers, the installed onedir payload (_internal) and
+  ; the entry documents.
   Delete "$INSTDIR\${PRODUCT_EXE}.new.part"
   Delete "$INSTDIR\${PRODUCT_EXE}.new"
+  RMDir /r "$INSTDIR\_internal"
   Delete "$INSTDIR\${PRODUCT_EXE}"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
   Delete "$INSTDIR\Uninstall.exe"
-  ; Non-recursive: leave user-created files (e.g. a .uav-watcher state folder
-  ; or an older default download folder) in place. Settings live under
-  ; %APPDATA%\UAV Downloader and are untouched.
+  ; Non-recursive on $INSTDIR: leave user-created files (e.g. a .uav-watcher
+  ; state folder or an older default download folder) in place. Settings live
+  ; under %APPDATA%\UAV Downloader and are untouched.
   RMDir "$INSTDIR"
   Delete "${SHORTCUT_LINK}"
   Delete "${UNINSTALL_LINK}"

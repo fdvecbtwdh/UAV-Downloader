@@ -26,10 +26,10 @@ APP_DESCRIPTIONS = {
 }
 
 _RELEASE_ASSETS = {
+    # The desktop app ships as a PyInstaller onedir folder packaged in a zip
+    # (UAV_Browser.exe + _internal/). The auto-updater downloads that zip.
     "browse": (
-        "UAV_Browser.exe",
-        "ALOS_Browse.exe",
-        "JableTV_Modern.exe",
+        "UAV_Browser.zip",
     ),
     "watch": (
         "UAV_Watcher.exe",

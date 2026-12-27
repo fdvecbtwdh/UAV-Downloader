@@ -83,6 +83,8 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
                               lambda data: service.update_check()),
         '/api/update/install': (set(), set(), 0,
                                 lambda data: service.update_install()),
+        '/api/update/restart': (set(), set(), 0,
+                                lambda data: service.update_restart()),
         '/api/remote/state': (set(), set(), 0,
                               lambda data: service.remote_state()),
         '/api/remote/config': (

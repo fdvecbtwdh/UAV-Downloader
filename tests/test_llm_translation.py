@@ -1,5 +1,7 @@
 # coding: utf-8
 import json
+import threading
+import time
 
 import pytest
 import requests
@@ -118,6 +120,8 @@ def test_settings_accept_all_supported_providers(provider):
 @pytest.mark.parametrize('changes', [
     {'provider': 'unknown'},
     {'batch_size': 0},
+    {'max_concurrent_batches': 0},
+    {'max_concurrent_batches': 5},
     {'max_retries': 6},
     {'timeout_seconds': 0},
     {'max_output_tokens': 100},
@@ -128,15 +132,38 @@ def test_settings_reject_invalid_values(changes):
 
 
 def test_openai_batches_in_order_mounts_shared_ssl_and_reports_progress():
-    session = FakeSession([
-        _openai_response([
-            {'id': 0, 'text': '不，請停下。'},
-            {'id': 1, 'text': '我同意。'},
-        ]),
-        _openai_response([
-            {'id': 2, 'text': '我無法呼吸。'},
-        ]),
-    ])
+    expected = {
+        0: '不，請停下。',
+        1: '我同意。',
+        2: '我無法呼吸。',
+    }
+
+    class BatchSession(FakeSession):
+        def __init__(self):
+            super().__init__()
+            self.mutex = threading.Lock()
+            self.active = 0
+            self.max_active = 0
+
+        def post(self, url, **kwargs):
+            with self.mutex:
+                self.calls.append((url, kwargs))
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+            try:
+                user_prompt = kwargs['json']['messages'][1]['content']
+                encoded = user_prompt[user_prompt.index('['):]
+                batch = json.loads(encoded)
+                time.sleep(0.05)
+                return _openai_response([
+                    {'id': item['id'], 'text': expected[item['id']]}
+                    for item in batch
+                ])
+            finally:
+                with self.mutex:
+                    self.active -= 1
+
+    session = BatchSession()
     progress = []
     result = llm.translate_cues(
         ['いや、止めて。', '同意します。', '息ができない。'],
@@ -151,7 +178,11 @@ def test_openai_batches_in_order_mounts_shared_ssl_and_reports_progress():
         '不，請停下。', '我同意。', '我無法呼吸。')
     assert result.cue_count == 3
     assert result.batch_count == 2
-    assert progress == [(2, 3), (3, 3)]
+    assert session.max_active >= 2
+    assert len(progress) == 2
+    assert progress[-1] == (3, 3)
+    assert [complete for complete, _total in progress] == sorted(
+        complete for complete, _total in progress)
     assert len(session.calls) == 2
     assert session.mounts[0][0] == 'https://'
     assert isinstance(session.mounts[0][1], SharedSSLAdapter)
@@ -170,6 +201,36 @@ def test_openai_batches_in_order_mounts_shared_ssl_and_reports_progress():
     assert 'do not censor' in prompt
     assert 'consent, refusal, negation' in prompt
     assert 'medical' in prompt
+
+
+def test_concurrent_batch_failure_is_sanitized_and_stops_new_batches():
+    class FailingSession(FakeSession):
+        def __init__(self):
+            super().__init__()
+            self.mutex = threading.Lock()
+
+        def post(self, url, **kwargs):
+            with self.mutex:
+                self.calls.append((url, kwargs))
+            user_prompt = kwargs['json']['messages'][1]['content']
+            batch = json.loads(user_prompt[user_prompt.index('['):])
+            if batch[0]['id'] == 0:
+                return FakeResponse(
+                    400, payload={'error': 'private provider detail'})
+            return _openai_response([
+                {'id': item['id'], 'text': 'unused'}
+                for item in batch
+            ])
+
+    session = FailingSession()
+    with pytest.raises(llm.LlmTranslationError) as caught:
+        llm.translate_cues(
+            ['一', '二', '三', '四', '五'],
+            _settings(batch_size=1, max_concurrent_batches=2),
+            api_key='secret', session=session,
+        )
+    assert 'private provider detail' not in str(caught.value)
+    assert len(session.calls) <= 2
 
 
 def test_provider_requests_follow_the_app_proxy_setting(monkeypatch):

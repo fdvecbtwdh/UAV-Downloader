@@ -69,8 +69,13 @@ def test_record_load_dedupe_order_and_cap(tmp_path):
     assert [item['url'] for item in items] == [
         'https://jable.tv/videos/a/', 'https://jable.tv/videos/b/']
     assert items[0]['title'] == 'A2' and items[0]['watched_at'] == 300.0
-    raw = json.loads((tmp_path / 'watch_history.json').read_text(encoding='utf-8'))
-    assert raw['version'] == 1 and len(raw['items']) == 2
+    import sqlite3
+    db_path = tmp_path / 'watch_history.sqlite3'
+    assert db_path.is_file()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal'
+        assert conn.execute(
+            'SELECT COUNT(*) FROM history_items').fetchone()[0] == 2
     assert history.load_history(path) == items
 
     for index in range(history.MAX_HISTORY + 5):
@@ -83,9 +88,9 @@ def test_record_load_dedupe_order_and_cap(tmp_path):
 
     history.clear_history(path)
     assert history.load_history(path) == []
-    assert json.loads(
-        (tmp_path / 'watch_history.json').read_text(encoding='utf-8')
-    )['items'] == []
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute(
+            'SELECT COUNT(*) FROM history_items').fetchone()[0] == 0
 
 
 def test_corrupt_and_invalid_entries_are_tolerated(tmp_path):
@@ -181,7 +186,7 @@ def test_history_http_routes(tmp_path, server_factory):
     assert items[0]['duration'] == '12:30'
     assert isinstance(items[0]['watched_at'], float)
     assert service._is_thumbnail_allowed(thumb)
-    assert (tmp_path / 'watch_history.json').is_file()
+    assert (tmp_path / 'watch_history.sqlite3').is_file()
 
     # Same URL again updates in place instead of duplicating.
     status, body = post(base, '/api/history/add', {

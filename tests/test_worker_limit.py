@@ -114,8 +114,13 @@ def test_segment_executor_receives_the_job_worker_limit(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def map(self, fn, tasks, timeout=None):
-            return [fn(task) for task in tasks]
+        def submit(self, fn, task):
+            future = concurrent.futures.Future()
+            try:
+                future.set_result(fn(task))
+            except Exception as exc:
+                future.set_exception(exc)
+            return future
 
     crawler = _DummyCrawler.__new__(_DummyCrawler)
     crawler._max_workers = 2
@@ -176,8 +181,13 @@ def test_site_specific_retry_rounds_are_honored(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def map(self, fn, tasks, timeout=None):
-            return [fn(task) for task in tasks]
+        def submit(self, fn, task):
+            future = concurrent.futures.Future()
+            try:
+                future.set_result(fn(task))
+            except Exception as exc:
+                future.set_exception(exc)
+            return future
 
     crawler = _DummyCrawler.__new__(_DummyCrawler)
     crawler._max_workers = 2
@@ -190,7 +200,8 @@ def test_site_specific_retry_rounds_are_honored(monkeypatch):
     crawler._speed_start = 0
     crawler._bytes_downloaded = 0
     crawler._t2_executor = None
-    crawler._scrape = lambda _task: False
+    scrape_calls = []
+    crawler._scrape = lambda _task: scrape_calls.append(1) and False
 
     monkeypatch.setattr(
         concurrent.futures, 'ThreadPoolExecutor', _ImmediateExecutor)
@@ -198,4 +209,5 @@ def test_site_specific_retry_rounds_are_honored(monkeypatch):
 
     crawler._startCrawl()
 
-    assert len(rounds) == 10
+    assert rounds == [2]
+    assert len(scrape_calls) == 10

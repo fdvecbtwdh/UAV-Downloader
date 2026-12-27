@@ -28,7 +28,7 @@ RELEASE = {
     'notes': 'Automated Windows build.\n\n## Assets',
     'published_at': '2026-12-21T00:00:00Z',
     'html_url': 'https://github.com/fdvecbtwdh/UAV-Downloader/releases/tag/auto-23',
-    'assets': {'UAV_Browser.exe': 'https://example.invalid/UAV_Browser.exe'},
+    'assets': {'UAV_Browser.zip': 'https://example.invalid/UAV_Browser.zip'},
 }
 
 
@@ -48,7 +48,7 @@ def fake_updater(monkeypatch, tmp_path):
         'build': 22,
         'latest': RELEASE,
         'newer': True,
-        'asset_url': 'https://example.invalid/UAV_Browser.exe',
+        'asset_url': 'https://example.invalid/UAV_Browser.zip',
         'expected_sha': 'a' * 64,
         'checksum_url': '',
         'checksum_calls': [],
@@ -57,10 +57,16 @@ def fake_updater(monkeypatch, tmp_path):
         'download_gate': None,
         'download_started': threading.Event(),
         'download_calls': [],
+        'extract_ok': True,
+        'extract_calls': [],
         'apply_ok': True,
         'apply_calls': [],
+        'pending': None,
+        'clear_calls': 0,
         'exe_name': 'UAV_Browser.exe',
-        'staged': str(tmp_path / 'UAV_Browser.exe.new'),
+        'archive_name': 'UAV_Browser.zip',
+        'staged': str(tmp_path / 'UAV_Browser.zip'),
+        'payload': str(tmp_path / 'payload'),
     }
     monkeypatch.setattr(update_module.updater, 'current_build',
                         lambda: state['build'])
@@ -76,8 +82,14 @@ def fake_updater(monkeypatch, tmp_path):
         lambda info, channel='browse': state['asset_url'])
     monkeypatch.setattr(update_module.updater, 'current_exe_name',
                         lambda: state['exe_name'])
+    monkeypatch.setattr(update_module.updater, 'update_archive_name',
+                        lambda: state['archive_name'])
     monkeypatch.setattr(update_module.updater, 'checksum_asset_url',
                         lambda info: state['checksum_url'])
+    monkeypatch.setattr(update_module.updater, 'pending_update',
+                        lambda: state['pending'])
+    monkeypatch.setattr(update_module.updater, 'staged_payload_dir',
+                        lambda: state['payload'])
 
     def _expected(info, name, timeout=15):
         state['checksum_calls'].append({'info': info, 'name': name})
@@ -104,13 +116,24 @@ def fake_updater(monkeypatch, tmp_path):
             progress_cb(10, 10)
         return state['download_ok']
 
-    def _apply(path):
-        state['apply_calls'].append(path)
+    def _extract(archive_path, info=None):
+        state['extract_calls'].append({
+            'archive': archive_path, 'info': info,
+        })
+        return state['payload'] if state['extract_ok'] else ''
+
+    def _apply(payload):
+        state['apply_calls'].append(payload)
         return state['apply_ok']
 
+    def _clear():
+        state['clear_calls'] += 1
+
     monkeypatch.setattr(update_module.updater, 'download_asset', _download)
+    monkeypatch.setattr(update_module.updater, 'extract_update_archive', _extract)
     monkeypatch.setattr(update_module.updater, 'apply_update_and_restart',
                         _apply)
+    monkeypatch.setattr(update_module.updater, 'clear_pending_update', _clear)
     return state
 
 
@@ -126,7 +149,9 @@ def test_state_reports_current_build_and_install_support(fake_updater):
     assert state['latest'] is None
     assert state['progress'] == 0 and state['downloaded'] == 0
     assert state['error'] == '' and state['error_kind'] == ''
-    assert state['asset_name'] == 'UAV_Browser.exe'
+    assert state['asset_name'] == 'UAV_Browser.zip'
+    assert state['restart_required'] is False
+    assert state['can_restart'] is False
 
     fake_updater['build'] = 0
     fake_updater['frozen'] = False
@@ -192,7 +217,7 @@ def test_install_rejects_source_mode_and_missing_update(fake_updater):
     assert fake_updater['download_calls'] == []
 
 
-def test_install_downloads_with_checksum_and_exits_for_restart(fake_updater):
+def test_install_downloads_extracts_and_restart_swaps(fake_updater):
     exited = threading.Event()
     service = UpdateService()
     service.set_exit_callback(exited.set)
@@ -200,36 +225,69 @@ def test_install_downloads_with_checksum_and_exits_for_restart(fake_updater):
 
     result = service.install()
     assert result['ok'] is True
-    assert _wait_for(exited.is_set), 'exit callback was not invoked'
+    assert _wait_for(
+        lambda: service.state()['phase'] == 'restart_required')
+    # Installing now only stages the update; the user confirms the restart.
+    assert not exited.wait(0.2)
     assert fake_updater['download_calls'] == [{
-        'url': 'https://example.invalid/UAV_Browser.exe',
+        'url': 'https://example.invalid/UAV_Browser.zip',
         'dest': fake_updater['staged'],
         'expected': 'a' * 64,
     }]
-    assert fake_updater['checksum_calls'][-1]['name'] == 'UAV_Browser.exe'
-    assert fake_updater['apply_calls'] == [fake_updater['staged']]
+    assert fake_updater['checksum_calls'][-1]['name'] == 'UAV_Browser.zip'
+    assert len(fake_updater['extract_calls']) == 1
+    assert fake_updater['extract_calls'][0]['archive'] == fake_updater['staged']
+    assert fake_updater['apply_calls'] == []
     state = service.state()
-    assert state['phase'] == 'restarting'
+    assert state['phase'] == 'restart_required'
+    assert state['restart_required'] is True
+    assert state['can_restart'] is True
     assert state['progress'] == 100
     assert state['downloaded'] == 10 and state['total'] == 10
     assert state['available'] is True
     assert 'assets' not in json.dumps(state)
     assert 'example.invalid' not in json.dumps(state)
 
+    # A manual check while restart is pending must keep the restart state.
+    assert service.check()['phase'] == 'restart_required'
+    assert service.install()['state']['phase'] == 'restart_required'
+
+    result = service.restart()
+    assert result['ok'] is True
+    assert _wait_for(exited.is_set), 'exit callback was not invoked'
+    assert fake_updater['apply_calls'] == [fake_updater['payload']]
+    assert service.state()['phase'] == 'restarting'
+
+
+def test_update_service_reports_staged_update_on_startup(fake_updater):
+    fake_updater['pending'] = {
+        'payload_dir': fake_updater['payload'],
+        'tag': 'auto-23', 'version': 'auto-23', 'build': 23,
+    }
+    service = UpdateService()
+    state = service.state()
+    assert state['phase'] == 'restart_required'
+    assert state['restart_required'] is True
+    assert state['can_restart'] is True
+    assert state['available'] is True
+    assert state['latest']['tag'] == 'auto-23'
+    assert service.check()['phase'] == 'restart_required'
+    assert service.install()['ok'] is True
+    assert service.install()['state']['phase'] == 'restart_required'
+    assert fake_updater['download_calls'] == []
+
 
 def test_install_without_checksum_passes_none(fake_updater):
-    exited = threading.Event()
     fake_updater['expected_sha'] = ''
     service = UpdateService()
-    service.set_exit_callback(exited.set)
     service.check()
     service.install()
-    assert _wait_for(exited.is_set)
+    assert _wait_for(lambda: service.state()['phase'] == 'restart_required')
     assert fake_updater['download_calls'][0]['expected'] is None
 
 
 @pytest.mark.parametrize('scenario', [
-    'download_false', 'download_raises', 'apply_false',
+    'download_false', 'download_raises', 'extract_false',
 ])
 def test_install_failures_are_reported_without_restart(fake_updater, scenario):
     exited = threading.Event()
@@ -241,22 +299,40 @@ def test_install_failures_are_reported_without_restart(fake_updater, scenario):
     elif scenario == 'download_raises':
         fake_updater['download_error'] = OSError('disk full')
     else:
-        fake_updater['apply_ok'] = False
+        fake_updater['extract_ok'] = False
     result = service.install()
     assert result['ok'] is True
     assert _wait_for(lambda: service.state()['phase'] == 'failed')
     state = service.state()
     assert state['error_kind'] == 'install'
-    assert state['error'] in {'download_failed', 'apply_failed'}
-    if scenario == 'apply_false':
-        assert fake_updater['apply_calls']
-    else:
-        assert fake_updater['apply_calls'] == []
+    assert state['error'] in {'download_failed', 'extract_failed'}
     assert not exited.wait(0.3)
-    if scenario == 'download_false':
+    assert fake_updater['clear_calls'] >= 1
+    if scenario == 'extract_false':
+        assert state['error'] == 'extract_failed'
+    else:
         assert state['error'] == 'download_failed'
-    elif scenario == 'apply_false':
-        assert state['error'] == 'apply_failed'
+
+
+def test_restart_failure_keeps_pending_update_and_reports_error(fake_updater):
+    exited = threading.Event()
+    service = UpdateService()
+    service.set_exit_callback(exited.set)
+    service.check()
+    service.install()
+    assert _wait_for(lambda: service.state()['phase'] == 'restart_required')
+    fake_updater['apply_ok'] = False
+    result = service.restart()
+    assert result['ok'] is False and result['reason'] == 'apply_failed'
+    state = service.state()
+    assert state['phase'] == 'failed'
+    assert state['error'] == 'apply_failed' and state['error_kind'] == 'install'
+    assert state['restart_required'] is True and state['can_restart'] is True
+    assert not exited.wait(0.2)
+    # Retry succeeds once the helper can be launched.
+    fake_updater['apply_ok'] = True
+    assert service.restart()['ok'] is True
+    assert _wait_for(exited.is_set)
 
 
 def test_install_is_idempotent_while_downloading(fake_updater):
@@ -271,10 +347,8 @@ def test_install_is_idempotent_while_downloading(fake_updater):
     assert second['ok'] is True
     assert second['state']['phase'] == 'downloading'
     gate.set()
-    assert _wait_for(lambda: service.state()['phase'] == 'restarting')
+    assert _wait_for(lambda: service.state()['phase'] == 'restart_required')
     assert len(fake_updater['download_calls']) == 1
-    # A manual check during an install must not clobber the download state.
-    assert service.check()['phase'] == 'restarting'
 
 
 class _UpdateOnlyService:
@@ -297,6 +371,10 @@ class _UpdateOnlyService:
         self.calls.append('install')
         self.downloaded += 1
         return {'ok': True, 'state': {'phase': 'downloading'}}
+
+    def update_restart(self):
+        self.calls.append('restart')
+        return {'ok': True, 'state': {'phase': 'restarting'}}
 
 
 def _post(base, path, data, token=TOKEN):
@@ -335,10 +413,13 @@ def test_update_routes_contract_and_security(update_server):
         200, {'phase': 'available', 'available': True})
     assert _post(base, '/api/update/install', {}) == (
         200, {'ok': True, 'state': {'phase': 'downloading'}})
-    assert service.calls == ['check', 'install']
+    assert _post(base, '/api/update/restart', {}) == (
+        200, {'ok': True, 'state': {'phase': 'restarting'}})
+    assert service.calls == ['check', 'install', 'restart']
     assert _post(base, '/api/update/state', {}, token='') [0] == 401
     assert _post(base, '/api/update/check', {'extra': 1})[0] == 400
     assert _post(base, '/api/update/install', {'extra': 1})[0] == 400
+    assert _post(base, '/api/update/restart', {'extra': 1})[0] == 400
 
 
 def test_desktop_service_update_delegation_and_exit_callback(monkeypatch, tmp_path):
@@ -349,6 +430,7 @@ def test_desktop_service_update_delegation_and_exit_callback(monkeypatch, tmp_pa
             state=lambda: {'phase': 'idle'},
             check=lambda: {'phase': 'uptodate'},
             install=lambda: {'ok': False, 'reason': 'no_update'},
+            restart=lambda: {'ok': True, 'reason': ''},
             set_exit_callback=lambda cb: seen.append(cb),
         )
         seen = []
@@ -356,6 +438,7 @@ def test_desktop_service_update_delegation_and_exit_callback(monkeypatch, tmp_pa
         assert service.update_state() == {'phase': 'idle'}
         assert service.update_check() == {'phase': 'uptodate'}
         assert service.update_install() == {'ok': False, 'reason': 'no_update'}
+        assert service.update_restart() == {'ok': True, 'reason': ''}
         callback = lambda: None
         service.set_exit_callback(callback)
         assert seen == [callback]
@@ -411,23 +494,21 @@ def test_failed_recheck_keeps_known_update_available(fake_updater):
     # The known release can still be installed after the transient failure.
     result = service.install()
     assert result['ok'] is True
-    assert _wait_for(lambda: service.state()['phase'] == 'restarting')
+    assert _wait_for(lambda: service.state()['phase'] == 'restart_required')
 
 
 def test_install_uses_selected_alias_asset_for_checksum(fake_updater):
-    exited = threading.Event()
-    service = UpdateService()
-    service.set_exit_callback(exited.set)
-    alias_url = 'https://example.invalid/ALOS_Browser.exe'
+    alias_url = 'https://example.invalid/ALOS_Browser.zip'
     fake_updater['asset_url'] = alias_url
     fake_updater['latest'] = {
         **RELEASE,
-        'assets': {'ALOS_Browser.exe': alias_url},
+        'assets': {'ALOS_Browser.zip': alias_url},
     }
+    service = UpdateService()
     service.check()
     service.install()
-    assert _wait_for(exited.is_set)
-    assert fake_updater['checksum_calls'][-1]['name'] == 'ALOS_Browser.exe'
+    assert _wait_for(lambda: service.state()['phase'] == 'restart_required')
+    assert fake_updater['checksum_calls'][-1]['name'] == 'ALOS_Browser.zip'
     assert fake_updater['download_calls'][0]['url'] == alias_url
 
 
@@ -469,17 +550,14 @@ def test_install_reports_busy_while_a_check_is_in_flight(fake_updater, monkeypat
     assert service.state()['phase'] == 'available'
 
 
-def test_install_cleans_staged_file_after_apply_failure(fake_updater):
+def test_restart_rejects_source_mode_and_missing_update(fake_updater):
     service = UpdateService()
-    fake_updater['apply_ok'] = False
-    service.check()
-    with open(fake_updater['staged'], 'wb') as handle:
-        handle.write(b'MZ' + b'x' * 32)
-    service.install()
-    assert _wait_for(lambda: service.state()['phase'] == 'failed')
-    assert service.state()['error'] == 'apply_failed'
-    import os as _os
-    assert not _os.path.exists(fake_updater['staged'])
+    fake_updater['frozen'] = False
+    result = service.restart()
+    assert result['ok'] is False and result['reason'] == 'not_frozen'
+    fake_updater['frozen'] = True
+    result = service.restart()
+    assert result['ok'] is False and result['reason'] == 'no_update'
 
 
 def test_run_browser_mode_uses_update_exit_callback(monkeypatch):

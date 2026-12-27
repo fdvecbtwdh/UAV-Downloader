@@ -13,7 +13,7 @@ try:
     _use_cffi = True
 except ImportError:
     _use_cffi = False
-from bs4 import BeautifulSoup
+from uav_downloader.sites.htmlparse import make_soup
 from requests.exceptions import RequestException
 
 from uav_downloader.core import config
@@ -417,7 +417,7 @@ class SiteHanime1(SiteSupJav):
             status = int(getattr(response, 'status_code', 0) or 0)
             if status != 200:
                 raise Exception(f'Hanime1 影片頁讀取失敗 (HTTP {status})')
-            soup = BeautifulSoup(response.content, 'html.parser')
+            soup = make_soup(response.content)
             sources = _extract_sources(soup)
             title = _extract_title(soup)
 
@@ -434,7 +434,7 @@ class SiteHanime1(SiteSupJav):
                     final_url = str(getattr(download_response, 'url', download_url))
                     if (download_response.status_code == 200
                             and _matches_download_url(final_url, video_id)):
-                        download_page = BeautifulSoup(download_response.content, 'html.parser')
+                        download_page = make_soup(download_response.content)
                         sources = sources or _extract_sources(download_page)
                         title = title or _extract_title(download_page, download_page=True)
 
@@ -517,7 +517,7 @@ class Hanime1Browser:
             if int(getattr(response, 'status_code', 0) or 0) != 200:
                 return fallback
             live = _parse_filter_catalog(
-                BeautifulSoup(response.content, 'html.parser'))
+                make_soup(response.content))
         except Exception:
             return fallback
         return {
@@ -550,7 +550,7 @@ class Hanime1Browser:
         if int(getattr(response, 'status_code', 0) or 0) != 200:
             return ''
         return _extract_published_date(
-            BeautifulSoup(response.content, 'html.parser'))
+            make_soup(response.content))
 
     @classmethod
     def _listing_url_allowed(cls, url):
@@ -583,7 +583,7 @@ class Hanime1Browser:
             return []
         try:
             return _parse_videos(
-                BeautifulSoup(response.content, 'html.parser'), str(url))
+                make_soup(response.content), str(url))
         except Exception:
             return []
 

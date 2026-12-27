@@ -11,8 +11,9 @@ are never stored in settings, files, exception messages, or response objects.
 from __future__ import annotations
 
 import json
-import math
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 from urllib.parse import quote, urlsplit
@@ -54,6 +55,7 @@ class LlmTranslationSettings:
     batch_size: int = 20
     connect_timeout_seconds: float = 10.0
     timeout_seconds: float = 90.0
+    max_concurrent_batches: int = 3
     max_retries: int = 2
     retry_backoff_seconds: float = 0.75
     max_retry_delay_seconds: float = 8.0
@@ -69,6 +71,11 @@ class LlmTranslationSettings:
             raise ValueError('enabled must be a boolean')
         if not isinstance(self.batch_size, int) or not 1 <= self.batch_size <= 100:
             raise ValueError('batch_size must be between 1 and 100')
+        if (
+                not isinstance(self.max_concurrent_batches, int)
+                or not 1 <= self.max_concurrent_batches <= 4):
+            raise ValueError(
+                'max_concurrent_batches must be between 1 and 4')
         if not 0.1 <= float(self.connect_timeout_seconds) <= 60:
             raise ValueError('connect_timeout_seconds must be between 0.1 and 60')
         if not 1 <= float(self.timeout_seconds) <= 600:
@@ -143,34 +150,55 @@ def translate_cues(
     # affected Windows builds, matching every other requests client here.
     active_session.mount(
         'https://',
-        SharedSSLAdapter(pool_connections=2, pool_maxsize=2, max_retries=0),
+        SharedSSLAdapter(
+            pool_connections=max(
+                2, min(4, int(settings.max_concurrent_batches))),
+            pool_maxsize=max(
+                2, min(4, int(settings.max_concurrent_batches))),
+            max_retries=0,
+        ),
     )
 
     translated: list[str] = []
     completed = 0
     total = len(texts)
-    batch_count = math.ceil(total / settings.batch_size)
+    batch_starts = list(range(0, total, settings.batch_size))
+    batch_count = len(batch_starts)
     try:
-        for start in range(0, total, settings.batch_size):
-            _check_cancelled(cancel_check)
-            batch = [
-                {'id': index, 'text': texts[index]}
-                for index in range(
-                    start, min(start + settings.batch_size, total))
-            ]
-            translated.extend(_request_batch(
+        if batch_count <= 1 or settings.max_concurrent_batches <= 1:
+            for start in batch_starts:
+                _check_cancelled(cancel_check)
+                batch = [
+                    {'id': index, 'text': texts[index]}
+                    for index in range(
+                        start, min(start + settings.batch_size, total))
+                ]
+                translated.extend(_request_batch(
+                    active_session,
+                    endpoint,
+                    batch,
+                    settings,
+                    secret,
+                    source_language,
+                    target_language,
+                    cancel_check,
+                ))
+                completed += len(batch)
+                if progress_callback is not None:
+                    progress_callback(completed, total)
+        else:
+            translated = _translate_batches_concurrently(
                 active_session,
                 endpoint,
-                batch,
+                texts,
                 settings,
                 secret,
                 source_language,
                 target_language,
                 cancel_check,
-            ))
-            completed += len(batch)
-            if progress_callback is not None:
-                progress_callback(completed, total)
+                progress_callback,
+                batch_starts,
+            )
     finally:
         if own_session:
             active_session.close()
@@ -182,6 +210,136 @@ def translate_cues(
         total,
         batch_count,
     )
+
+
+@dataclass(frozen=True)
+class _BatchResult:
+    index: int
+    translations: Optional[list[str]]
+    error: Optional[BaseException]
+    stopped: bool = False
+
+
+def _translate_batches_concurrently(
+        session,
+        endpoint: str,
+        texts: tuple[str, ...],
+        settings: LlmTranslationSettings,
+        api_key: str,
+        source_language: str,
+        target_language: str,
+        cancel_check: Optional[CancelCheck],
+        progress_callback: Optional[ProgressCallback],
+        batch_starts: list[int],
+) -> list[str]:
+    """Request bounded batches concurrently while keeping cue order."""
+    total = len(texts)
+    total_batches = len(batch_starts)
+    workers = min(
+        max(1, int(settings.max_concurrent_batches)), total_batches)
+    stop_event = threading.Event()
+    user_cancel_event = threading.Event()
+    first_error: list[BaseException] = []
+
+    def batch_cancel_check() -> bool:
+        if stop_event.is_set():
+            return True
+        if cancel_check is not None and cancel_check():
+            user_cancel_event.set()
+            stop_event.set()
+            return True
+        return False
+
+    def run_batch(index: int, start: int) -> _BatchResult:
+        if stop_event.is_set():
+            return _BatchResult(index, None, None, True)
+        batch = [
+            {'id': cue_index, 'text': texts[cue_index]}
+            for cue_index in range(
+                start, min(start + settings.batch_size, total))
+        ]
+        try:
+            result = _request_batch(
+                session,
+                endpoint,
+                batch,
+                settings,
+                api_key,
+                source_language,
+                target_language,
+                batch_cancel_check,
+            )
+            return _BatchResult(index, result, None)
+        except LlmTranslationCancelled as exc:
+            stop_event.set()
+            if user_cancel_event.is_set():
+                return _BatchResult(index, None, exc)
+            return _BatchResult(index, None, None, True)
+        except Exception as exc:
+            stop_event.set()
+            return _BatchResult(index, None, exc)
+
+    translations: list[Optional[list[str]]] = [None] * total_batches
+    futures = {}
+    next_index = 0
+    executor = ThreadPoolExecutor(max_workers=workers)
+    try:
+        while next_index < total_batches and len(futures) < workers:
+            future = executor.submit(
+                run_batch, next_index, batch_starts[next_index])
+            futures[future] = next_index
+            next_index += 1
+        while futures:
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                futures.pop(future, None)
+                try:
+                    result = future.result()
+                except BaseException as exc:
+                    result = _BatchResult(
+                        -1, None, exc)
+                if result.stopped:
+                    continue
+                if result.error is not None:
+                    if not first_error:
+                        first_error.append(result.error)
+                    stop_event.set()
+                    continue
+                if result.translations is not None:
+                    translations[result.index] = result.translations
+                    completed = sum(
+                        len(chunk) for chunk in translations
+                        if chunk is not None)
+                    if progress_callback is not None:
+                        progress_callback(completed, total)
+            if first_error:
+                for pending in list(futures):
+                    pending.cancel()
+                break
+            while (
+                    next_index < total_batches
+                    and len(futures) < workers
+                    and not stop_event.is_set()):
+                future = executor.submit(
+                    run_batch, next_index, batch_starts[next_index])
+                futures[future] = next_index
+                next_index += 1
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+
+    if first_error:
+        raise first_error[0]
+    if user_cancel_event.is_set():
+        raise LlmTranslationCancelled(
+            'LLM subtitle translation was cancelled')
+    if any(chunk is None for chunk in translations):
+        raise LlmTranslationError(
+            'LLM subtitle translation did not finish')
+    return [
+        translation
+        for chunk in translations
+        for translation in (chunk or ())
+    ]
 
 
 def _provider_endpoint(settings: LlmTranslationSettings) -> str:

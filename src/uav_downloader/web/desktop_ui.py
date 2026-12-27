@@ -1069,6 +1069,8 @@ const I18N = {
     "updateBannerText": "New version {version} is available (current: {current}).",
     "updateDownloading": "Downloading update… {pct}%", "updateDownloadingUnknown": "Downloading update…",
     "updateRestarting": "Update installed. Restarting…",
+    "updateRestartRequired": "Update downloaded. Restart to finish installing.",
+    "updateRestartNow": "Restart now",
     "updateCheckFailed": "Could not check for updates. Try again later.",
     "updateFailed": "Update failed. Try again later.",
     "updateUnsupported": "Automatic updates require the packaged app.",
@@ -1218,6 +1220,8 @@ const I18N = {
     "updateBannerText": "发现新版本 {version}（当前 {current}）。",
     "updateDownloading": "正在下载更新… {pct}%", "updateDownloadingUnknown": "正在下载更新…",
     "updateRestarting": "更新已安装，正在重启…",
+    "updateRestartRequired": "更新已下载，重启即可完成安装。",
+    "updateRestartNow": "立即重启",
     "updateCheckFailed": "检查更新失败，请稍后重试。",
     "updateFailed": "更新失败，请稍后重试。",
     "updateUnsupported": "自动更新需要在打包版程序中使用。",
@@ -4034,6 +4038,10 @@ function renderUpdateBanner(data, phase) {
   } else if (phase === "restarting") {
     show = true;
     text = t("updateRestarting");
+  } else if (phase === "restart_required") {
+    show = true;
+    text = t("updateRestartRequired");
+    showButtons = true;
   } else if (phase === "available") {
     if (data && data.can_install !== false && !state.updateDismissed) {
       show = true;
@@ -4041,7 +4049,11 @@ function renderUpdateBanner(data, phase) {
       showButtons = true;
     }
   } else if (phase === "failed") {
-    if (data && data.available && data.can_install !== false && !state.updateDismissed) {
+    if (data && data.restart_required && !state.updateDismissed) {
+      show = true;
+      text = t("updateRestartRequired");
+      showButtons = true;
+    } else if (data && data.available && data.can_install !== false && !state.updateDismissed) {
       show = true;
       text = data.error_kind === "install"
         ? t("updateFailed")
@@ -4051,6 +4063,8 @@ function renderUpdateBanner(data, phase) {
   }
   banner.hidden = !show;
   if (show) setText(textNode, text);
+  const restartAction = phase === "restart_required" || (phase === "failed" && data && data.restart_required);
+  setText(installBtn, restartAction ? t("updateRestartNow") : t("updateNow"));
   installBtn.hidden = !showButtons;
   laterBtn.hidden = !showButtons;
   installBtn.disabled = Boolean(state.updateBusy) || phase === "downloading" || phase === "restarting";
@@ -4073,6 +4087,7 @@ function renderUpdateState() {
   }
   let status = "";
   let showInstall = false;
+  let showRestart = false;
   let showProgress = false;
   if (data) {
     const latest = updateLatestLabel(data) || updateCurrentLabel(data);
@@ -4087,19 +4102,29 @@ function renderUpdateState() {
       const total = Number(data.total) || 0;
       const pct = Math.max(0, Math.min(100, Number(data.progress) || 0));
       status = total > 0 ? t("updateDownloading", {pct}) : t("updateDownloadingUnknown");
+    } else if (phase === "restart_required") {
+      showProgress = true;
+      showRestart = true;
+      status = t("updateRestartRequired");
     } else if (phase === "restarting") {
       showProgress = true;
       status = t("updateRestarting");
     } else if (phase === "failed") {
-      status = data.error_kind === "check" ? t("updateCheckFailed") : t("updateFailed");
-      if (data.available && data.can_install !== false) showInstall = true;
+      if (data.restart_required) {
+        status = t("updateRestartRequired");
+        showRestart = true;
+      } else {
+        status = data.error_kind === "check" ? t("updateCheckFailed") : t("updateFailed");
+        if (data.available && data.can_install !== false) showInstall = true;
+      }
     }
   }
   setText(statusNode, status);
   if (checkBtn) checkBtn.disabled = busyPhase || Boolean(state.updateBusy);
   if (installBtn) {
-    installBtn.hidden = !showInstall || busyPhase;
+    installBtn.hidden = !(showInstall || showRestart) || busyPhase;
     installBtn.disabled = Boolean(state.updateBusy) || busyPhase;
+    setText(installBtn, showRestart ? t("updateRestartNow") : t("updateNow"));
   }
   if (progressWrap) progressWrap.hidden = !showProgress;
   if (progress) {
@@ -4109,7 +4134,7 @@ function renderUpdateState() {
   }
   if (notes) {
     const raw = data && data.latest && typeof data.latest === "object" && typeof data.latest.notes === "string" ? data.latest.notes.trim() : "";
-    const showNotes = Boolean(raw) && (phase === "available" || phase === "downloading" || phase === "restarting");
+    const showNotes = Boolean(raw) && (phase === "available" || phase === "downloading" || phase === "restarting" || phase === "restart_required");
     notes.hidden = !showNotes;
     if (showNotes) setText(notes, t("updateNotesLabel") + "\n" + raw);
   }
@@ -4175,7 +4200,8 @@ function applyUpdateState(data) {
 async function checkForUpdates() {
   if (!state.token || state.authStopped || state.updateBusy) return;
   const phase = updatePhase(state.update);
-  if (phase === "downloading" || phase === "restarting") return;
+  if (phase === "downloading" || phase === "restarting" || phase === "restart_required") return;
+  if (state.update && state.update.restart_required) return;
   state.updateBusy = true;
   const previous = state.update && typeof state.update === "object" ? state.update : {};
   state.update = Object.assign({}, previous, {phase: "checking", error: "", error_kind: ""});
@@ -4201,10 +4227,54 @@ async function checkForUpdates() {
   }
 }
 
+async function restartUpdate() {
+  if (!state.token || state.authStopped || state.updateBusy) return;
+  const phase = updatePhase(state.update);
+  if (phase === "downloading" || phase === "restarting") return;
+  if (!(state.update && state.update.restart_required)) {
+    renderUpdateState();
+    return;
+  }
+  state.updateBusy = true;
+  renderUpdateState();
+  try {
+    const data = await api("/api/update/restart", {});
+    if (data && data.state && typeof data.state === "object") {
+      state.update = data.state;
+      renderUpdateState();
+    }
+    if (data && data.ok === false) {
+      const reason = typeof data.reason === "string" ? data.reason : "";
+      state.update = Object.assign({}, state.update || {}, {phase: "failed", error_kind: "install", error: reason || "apply_failed"});
+      renderUpdateState();
+    }
+    scheduleUpdatePoll();
+  } catch (error) {
+    if (!error.auth) {
+      state.update = Object.assign({}, state.update || {}, {phase: "failed", error_kind: "install", error: "apply_failed"});
+      renderUpdateState();
+    }
+  } finally {
+    state.updateBusy = false;
+    renderUpdateState();
+    scheduleUpdatePoll();
+  }
+}
+
+function handleUpdateAction() {
+  const phase = updatePhase(state.update);
+  if (phase === "restart_required" || (state.update && state.update.restart_required)) {
+    restartUpdate();
+  } else {
+    installUpdate();
+  }
+}
+
 async function installUpdate() {
   if (!state.token || state.authStopped || state.updateBusy) return;
   const phase = updatePhase(state.update);
   if (phase === "downloading" || phase === "restarting") return;
+  if (phase === "restart_required") { restartUpdate(); return; }
   if (state.update && state.update.can_install === false) {
     renderUpdateState();
     return;
@@ -4257,6 +4327,7 @@ async function loadUpdateState() {
     }
     const phase = updatePhase(state.update);
     if (phase === "downloading" || phase === "restarting") scheduleUpdatePoll();
+    else if (phase === "restart_required") renderUpdateState();
     else checkForUpdates();
   } catch (error) {
     if (error && error.auth) return;
@@ -6095,8 +6166,8 @@ function bindEvents() {
     if (parseLaunchHash().token) window.location.reload();
   });
   $("updateCheck").addEventListener("click", () => { checkForUpdates(); });
-  $("updateInstall").addEventListener("click", () => { installUpdate(); });
-  $("updateBannerInstall").addEventListener("click", () => { installUpdate(); });
+  $("updateInstall").addEventListener("click", () => { handleUpdateAction(); });
+  $("updateBannerInstall").addEventListener("click", () => { handleUpdateAction(); });
   $("updateBannerLater").addEventListener("click", dismissUpdateBanner);
   $("remoteSave").addEventListener("click", () => { saveRemoteConfig(); });
   $("remoteRefresh").addEventListener("click", () => { loadRemoteState(); });

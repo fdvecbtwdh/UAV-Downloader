@@ -45,12 +45,12 @@ def test_windows_version_resources_match_app_version():
     generator = (packaging / 'gen_version.py').read_text(
         encoding='utf-8')
     assert 'VERSION = (4, 0, 0, 0)' in generator
-    for name in ('UAV_Browser.version', 'UAV_Watcher.version'):
+    for name in ('UAV_Browser.version',):
         resource = (packaging / name).read_text(encoding='utf-8')
         assert 'filevers=(4, 0, 0, 0)' in resource
         assert "StringStruct('FileVersion', '4.0.0.0')" in resource
         assert "StringStruct('ProductName', 'UAV Downloader')" in resource
-    for name in ('UAV_Browser.spec', 'UAV_Watcher.spec'):
+    for name in ('UAV_Browser.spec',):
         spec = (packaging / name).read_text(encoding='utf-8')
         assert "'numpy._core._exceptions'" in spec
 
@@ -60,25 +60,16 @@ def test_windows_distribution_is_hardened_and_verifiable():
     browse_spec = (
         root / 'packaging' / 'windows' / 'UAV_Browser.spec'
     ).read_text(encoding='utf-8')
-    watch_spec = (
-        root / 'packaging' / 'windows' / 'UAV_Watcher.spec'
-    ).read_text(encoding='utf-8')
     workflow = (
         root / '.github' / 'workflows' / 'windows-build.yml'
     ).read_text(encoding='utf-8')
 
-    for spec in (browse_spec, watch_spec):
-        assert 'upx=False' in spec
-        assert 'upx=True' not in spec
+    assert 'upx=False' in browse_spec
+    assert 'upx=True' not in browse_spec
 
-    # SmallTool has no update UI.  Do not bundle Modern's executable
-    # downloader/self-replacement helper into its archive.
-    assert "'uav_downloader.core.updater'" in browse_spec
-    assert "'uav_downloader.core.updater'" not in watch_spec
-
-    # The Watcher UI now ships inside the single HTML desktop app; the legacy
-    # Tk spec stays in the tree for source checkouts, but the release workflow
+    # The single HTML desktop app is the only frontend; the release workflow
     # builds and publishes only UAV_Browser.exe.
+    assert "'uav_downloader.core.updater'" in browse_spec
     assert 'UAV_Browser.spec' in workflow
     assert 'UAV_Watcher.spec' not in workflow
     assert 'UAV_Watcher.exe' not in workflow
@@ -134,7 +125,7 @@ def test_all_readme_languages_are_complete_and_cross_linked():
         assert all(token in text for token in (
             'UAV Downloader', 'UAV_Browser.exe', 'UAV_Browser_Setup.exe', 'Watcher',
             'pywebview', 'uav-browser',
-            '--ui tk', 'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
+            'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
             '.ja.srt', '.en.srt', '.zh-TW.srt', 'Apache-2.0',
             'Alos21750/UAV-Downloader', 'fdvecbtwdh/UAV-Downloader',
             'Clash', 'star-history.svg',
@@ -158,11 +149,26 @@ def test_fork_readme_links_upstream_and_documents_features():
     assert len(text.splitlines()) >= 30
     assert 'https://github.com/Alos21750/UAV-Downloader' in text
     for token in (
-        'UAV Downloader', 'pywebview', 'uav-browser', '--ui tk',
+        'UAV Downloader', 'pywebview', 'uav-browser',
         'fast_engine', 'fast_connections', 'UAV-Browser.cmd',
         'JableTV', 'MissAV', 'SupJav', 'Hanime1', 'Apache-2.0',
     ):
         assert token in text, token
+
+
+def test_tk_frontend_and_legacy_fallbacks_are_retired():
+    root = Path(__file__).resolve().parents[1]
+    package = root / 'src' / 'uav_downloader'
+    assert not (package / 'legacy').exists()
+    assert not (package / 'entrypoints' / 'watch.py').exists()
+    for name in ('theme.py', 'scroll.py', 'translation_settings.py', 'bandwidth.py'):
+        assert not (package / 'ui' / name).exists()
+    for relative in ('apps/browse.py', 'apps/watch.py'):
+        source = (package / relative).read_text(encoding='utf-8')
+        assert 'customtkinter' not in source, relative
+        assert 'import tkinter' not in source, relative
+        assert 'ui.theme' not in source, relative
+        assert 'ui.translation_settings' not in source, relative
 
 
 def test_windows_security_guidance_does_not_ask_for_defender_bypass():
@@ -178,7 +184,7 @@ def test_windows_security_guidance_does_not_ask_for_defender_bypass():
     assert 'UAV_SHA256SUMS.txt' in security
     assert 'Get-FileHash' in security
     assert 'gh attestation verify' in security
-    assert 'gh attestation verify .\\UAV_Browser.exe' in security
+    assert 'gh attestation verify .\\UAV_Browser.zip' in security
     assert 'https://www.microsoft.com/wdsi/filesubmission' in security
     assert 'SmartScreen' in security
     assert 'Defender Antivirus' in security

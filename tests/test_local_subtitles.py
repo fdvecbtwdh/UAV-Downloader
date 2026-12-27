@@ -143,9 +143,9 @@ def test_save_csv_excludes_local_items(monkeypatch, tmp_path):
     csv_path = tmp_path / 'queue.csv'
     manager.save_csv(str(csv_path))
 
-    with open(csv_path, encoding='utf-8') as f:
-        rows = list(csv.DictReader(f))
-    urls = [row['網址'] for row in rows]
+    loaded = DownloadManager()
+    loaded.load_csv(str(csv_path))
+    urls = [item.url for item in loaded.get_items()]
     assert str(video) not in urls
     assert 'https://jable.tv/videos/sample/' in urls
 

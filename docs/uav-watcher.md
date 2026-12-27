@@ -2,9 +2,10 @@
 
 UAV Watcher is the unattended automation feature in UAV Downloader.
 In this fork it is merged into the HTML desktop application as the "Watcher"
-tab, and Windows releases ship the single `UAV_Browser.exe`. The scheduling
-worker and configuration format described below are shared with the legacy Tk
-`uav-watcher` source command.
+tab, and Windows releases ship the single desktop app package `UAV_Browser.zip`
+(extract and run `UAV_Browser.exe`). The scheduling
+worker and configuration format described below live in the Tk-free
+`uav_downloader.apps.watch` module shared with the HTML desktop backend.
 
 Select what you care about once; UAV Watcher can then discover new
 releases, deduplicate them across categories and sites, choose the preferred
@@ -110,15 +111,13 @@ files. See the [UAV migration guide](./migration-to-uav.md).
 
 ## Install and run
 
-- `UAV_Browser.exe`: single portable Windows build; open the "Watcher" tab
+- `UAV_Browser.zip`: portable onedir Windows build (extract; run `UAV_Browser.exe`); open the "Watcher" tab
   for the scheduled tracking controls/status/logs.
-  (The legacy Tk Watcher entry point is no longer built as a separate release
-  asset.)
+  (The legacy Tk Watcher window and its `uav-watcher` command were removed.)
 
 From source:
 
 ```bash
 python -m pip install -e .
-uav-browser            # new HTML UI (includes the Watcher tab)
-uav-watcher            # legacy Tk Watcher window
+uav-browser            # HTML UI (includes the Watcher tab)
 ```

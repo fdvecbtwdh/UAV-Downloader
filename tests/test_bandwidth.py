@@ -6,7 +6,7 @@ import pytest
 
 from uav_downloader.core import config
 from uav_downloader.sites import base
-from uav_downloader.ui.bandwidth import parse_bandwidth
+from uav_downloader.core.config import parse_bandwidth
 
 
 @pytest.mark.parametrize('value', ['nan', 'inf', '-inf', '-1', '', 'oops', '0.001', '10001'])
@@ -103,7 +103,7 @@ def test_limited_segment_reads_chunks_and_closes_response(monkeypatch, tmp_path)
         def content(self):
             pytest.fail('must not eagerly load a limited segment')
         def iter_content(self, chunk_size):
-            assert chunk_size == 65536
+            assert chunk_size == 1 << 20
             return iter(chunks)
         def close(self):
             closed.append(True)

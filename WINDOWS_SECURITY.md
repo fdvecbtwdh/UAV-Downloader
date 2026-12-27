@@ -6,8 +6,8 @@
 
 只從本專案的 [GitHub Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases) 下載。每個目前版本只提供以下 canonical、可驗證資產：
 
-- `UAV_Browser.exe`（包含浏览、看片页与 Watcher 定时追踪的单一桌面程序，便携版）
-- `UAV_Browser_Setup.exe`（NSIS 安装程序；安装同一份 `UAV_Browser.exe` 到当前用户的 `%LOCALAPPDATA%\Programs\UAV Downloader`）
+- `UAV_Browser.zip`（便携版 onedir 压缩包：解压后运行 `UAV_Browser.exe`，含 `_internal` 目录；集成浏览、看片页与 Watcher 定时追踪）
+- `UAV_Browser_Setup.exe`（NSIS 安装程序；安装同一套 onedir 程序（`UAV_Browser.exe` + `_internal`）到当前用户的 `%LOCALAPPDATA%\Programs\UAV Downloader`）
 - `UAV_FFmpeg_7.1_Corresponding_Source.tar.xz`（綑綁 FFmpeg 建置的對應原始碼）
 - `UAV_SHA256SUMS.txt`
 
@@ -16,14 +16,14 @@ AI 元件不會在每個版本重複發布。App 會在第一次實際使用對�
 先用 `UAV_SHA256SUMS.txt` 核對檔案雜湊：
 
 ```powershell
-Get-FileHash .\UAV_Browser.exe -Algorithm SHA256
+Get-FileHash .\UAV_Browser.zip -Algorithm SHA256
 Get-FileHash .\UAV_Browser_Setup.exe -Algorithm SHA256
 ```
 
 若已安裝 GitHub CLI，也可驗證該 Release 資產是否由本專案的 GitHub Actions 產生：
 
 ```powershell
-gh attestation verify .\UAV_Browser.exe `
+gh attestation verify .\UAV_Browser.zip `
   -R fdvecbtwdh/UAV-Downloader
 gh attestation verify .\UAV_Browser_Setup.exe `
   -R fdvecbtwdh/UAV-Downloader
@@ -49,7 +49,7 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 
 ### 自動更新
 
-桌面程式啟動時會在背景查詢本專案 Release（`fdvecbtwdh/UAV-Downloader`，標籤 `auto-<建置號>`）是否有較新的建置；設定 → 更新也可手動「檢查更新」。按下「立即更新」後，程式只從該 Release 下載 `UAV_Browser.exe`，下載檔會先與同版本的 `UAV_SHA256SUMS.txt` 核對 SHA-256，再替換目前執行檔並自動重新啟動。自動安裝僅在打包版 `UAV_Browser.exe` 中可用；若你偏好手動驗證，仍可依上面的 `Get-FileHash`／`gh attestation verify` 步驟自行下載替換。
+桌面程式啟動時會在背景查詢本專案 Release（`fdvecbtwdh/UAV-Downloader`，標籤 `auto-<建置號>`）是否有較新的建置；設定 → 更新也可手動「檢查更新」。按下「立即更新」後，程式只從該 Release 下載 `UAV_Browser.zip`，下載檔會先與同版本的 `UAV_SHA256SUMS.txt` 核對 SHA-256，再安全解壓到暫存目錄，頁面會提示「更新已下載，重啟即可完成安裝」。按下「立即重啟」後，外部 PowerShell 輔助指令碼會等待目前程式結束、備份並替換整個程式目錄（保留可攜版的 `.uav-watcher` 狀態與使用者檔案），再啟動新版本；替換失敗時會還原舊目錄。自動安裝僅在 onedir 打包版中可用；若你偏好手動驗證，仍可依上面的 `Get-FileHash`／`gh attestation verify` 步驟自行下載替換。
 
 ### 手機／遠端存取（選用）
 
@@ -87,8 +87,8 @@ gh attestation verify .\UAV_local_translation_v1.zip `
 
 Download only from this project's [GitHub Releases](https://github.com/fdvecbtwdh/UAV-Downloader/releases). Each current release provides only these canonical, verifiable assets:
 
-- `UAV_Browser.exe` (the single desktop app with Browse, Watch and scheduled Watcher, portable)
-- `UAV_Browser_Setup.exe` (NSIS installer; installs the same `UAV_Browser.exe` for the current user under `%LOCALAPPDATA%\Programs\UAV Downloader`)
+- `UAV_Browser.zip` (portable onedir archive: extract and run `UAV_Browser.exe` with its `_internal` folder; Browse, Watch and scheduled Watcher)
+- `UAV_Browser_Setup.exe` (NSIS installer; installs the same onedir build (`UAV_Browser.exe` + `_internal`) for the current user under `%LOCALAPPDATA%\Programs\UAV Downloader`)
 - `UAV_FFmpeg_7.1_Corresponding_Source.tar.xz` (corresponding source for the bundled FFmpeg build)
 - `UAV_SHA256SUMS.txt`
 
@@ -97,14 +97,14 @@ AI components are not duplicated in each release. The app automatically fetches 
 Compare the downloaded file with `UAV_SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\UAV_Browser.exe -Algorithm SHA256
+Get-FileHash .\UAV_Browser.zip -Algorithm SHA256
 Get-FileHash .\UAV_Browser_Setup.exe -Algorithm SHA256
 ```
 
 If GitHub CLI is installed, verify that the release asset was produced by this repository's GitHub Actions workflow:
 
 ```powershell
-gh attestation verify .\UAV_Browser.exe `
+gh attestation verify .\UAV_Browser.zip `
   -R fdvecbtwdh/UAV-Downloader
 gh attestation verify .\UAV_Browser_Setup.exe `
   -R fdvecbtwdh/UAV-Downloader
@@ -130,7 +130,7 @@ A checksum proves byte identity. A GitHub attestation proves build provenance. N
 
 ### Auto-update
 
-On startup the desktop app checks this project's releases (`fdvecbtwdh/UAV-Downloader`, tags `auto-<build>`) in the background for a newer build; Settings → Updates also has a manual Check for updates button. Clicking Update now downloads `UAV_Browser.exe` only from that release, checks its SHA-256 against the same release's `UAV_SHA256SUMS.txt` before replacing the running executable, and restarts the app. Automatic installation only works in the packaged `UAV_Browser.exe`; if you prefer to verify manually, the `Get-FileHash` and `gh attestation verify` steps above still apply.
+On startup the desktop app checks this project's releases (`fdvecbtwdh/UAV-Downloader`, tags `auto-<build>`) in the background for a newer build; Settings → Updates also has a manual Check for updates button. Clicking Update now downloads `UAV_Browser.zip` only from that release, checks its SHA-256 against the same release's `UAV_SHA256SUMS.txt`, and extracts it to a staging folder; the page then asks for a restart. Clicking Restart now launches an external PowerShell helper that waits for the app to exit, backs up and replaces the whole application folder (keeping portable `.uav-watcher` state and user files), and starts the new version; on failure the old folder is restored. Automatic installation only works in the packaged onedir build; if you prefer to verify manually, the `Get-FileHash` and `gh attestation verify` steps above still apply.
 
 ### Phone / remote access (optional)
 

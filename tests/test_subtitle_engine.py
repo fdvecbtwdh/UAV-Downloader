@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from types import SimpleNamespace
@@ -16,6 +17,25 @@ from uav_downloader.subtitles import engine as subtitles
 
 def _sample_srt(text='こんにちは'):
     return f'1\n00:00:00,000 --> 00:00:01,500\n{text}\n'
+
+
+def _read_fake_worker_request(request_path):
+    try:
+        with open(request_path, encoding='utf-8') as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    for attempt in range(50):
+        try:
+            os.remove(request_path)
+            return payload
+        except FileNotFoundError:
+            return payload
+        except OSError:
+            if attempt == 49:
+                return None
+            time.sleep(0.001)
+    return None
 
 
 def test_normalize_modes_and_language_outputs():
@@ -417,13 +437,14 @@ def test_local_model_honours_cancel_before_loading_runtime():
             cancel_check=lambda: True)
 
 
-def test_local_model_isolates_each_job_in_a_fresh_worker(
+def test_local_model_reuses_a_warm_worker_across_jobs(
         monkeypatch, tmp_path):
     model_dir = tmp_path / 'model'
     model_dir.mkdir()
     (model_dir / 'source.spm').write_bytes(b'source tokenizer')
     (model_dir / 'target.spm').write_bytes(b'target tokenizer')
     processes = []
+    created_dirs = []
 
     class FakeProcess:
         def __init__(self, *, target, args):
@@ -433,40 +454,54 @@ def test_local_model_isolates_each_job_in_a_fresh_worker(
             self.alive = False
             self.terminated = False
             self.closed = False
+            self.requests = []
+            self.stop = threading.Event()
+            self.thread = None
             processes.append(self)
 
         def start(self):
             self.alive = True
-            request_path, result_path, progress_path = self.args
-            payload = json.loads(
-                open(request_path, encoding='utf-8').read())
-            subtitles._atomic_write_text(
-                progress_path,
-                json.dumps({
-                    'schema': 1,
-                    'completed': len(payload['texts']),
-                    'total': len(payload['texts']),
-                }))
-            subtitles._atomic_write_text(
-                result_path,
-                json.dumps({
-                    'schema': 1,
-                    'ok': True,
-                    'translations': list(payload['texts']),
-                }))
-            self.alive = False
-            self.exitcode = 0
+            request_path, result_path, progress_path, _model_dir = self.args
+            created_dirs.append(os.path.dirname(request_path))
+
+            def serve():
+                while not self.stop.is_set():
+                    if not os.path.isfile(request_path):
+                        time.sleep(0.005)
+                        continue
+                    payload = _read_fake_worker_request(request_path)
+                    if payload is None:
+                        continue
+                    self.requests.append(list(payload['texts']))
+                    subtitles._atomic_write_text(
+                        progress_path,
+                        json.dumps({
+                            'schema': 1,
+                            'completed': len(payload['texts']),
+                            'total': len(payload['texts']),
+                        }))
+                    subtitles._atomic_write_text(
+                        result_path,
+                        json.dumps({
+                            'schema': 1,
+                            'ok': True,
+                            'translations': list(payload['texts']),
+                        }))
+
+            self.thread = threading.Thread(target=serve, daemon=True)
+            self.thread.start()
 
         def is_alive(self):
             return self.alive
 
-        def join(self, _timeout=None):
-            return None
+        def join(self, timeout=None):
+            time.sleep(min(0.005, float(timeout or 0.005)))
 
         def terminate(self):
             self.terminated = True
             self.alive = False
             self.exitcode = -15
+            self.stop.set()
 
         def kill(self):
             self.terminate()
@@ -480,18 +515,176 @@ def test_local_model_isolates_each_job_in_a_fresh_worker(
     monkeypatch.setattr(
         subtitles.multiprocessing, 'get_context',
         lambda method: FakeContext() if method == 'spawn' else None)
+    try:
+        for job in range(20):
+            assert subtitles._run_local_model(
+                str(model_dir), [f'job {job}'], None, None) == [f'job {job}']
+        assert len(processes) == 1
+        process = processes[0]
+        assert process.requests == [[f'job {job}'] for job in range(20)]
+        assert process.alive and not process.terminated and not process.closed
+    finally:
+        subtitles._shutdown_translation_workers()
 
-    for job in range(20):
+    assert len(processes) == 1
+    assert processes[0].exitcode == -15
+    assert processes[0].terminated
+    assert processes[0].closed
+    assert all(not os.path.exists(path) for path in created_dirs)
+
+
+def test_local_model_retries_once_after_worker_crash(monkeypatch, tmp_path):
+    model_dir = tmp_path / 'model'
+    model_dir.mkdir()
+    processes = []
+
+    class FakeProcess:
+        def __init__(self, *, target, args):
+            del target
+            self.args = args
+            self.exitcode = None
+            self.alive = False
+            self.terminated = False
+            self.closed = False
+            self.crashes = len(processes) == 0
+            self.stop = threading.Event()
+            processes.append(self)
+
+        def start(self):
+            if self.crashes:
+                self.alive = False
+                self.exitcode = 3
+                return
+            self.alive = True
+            request_path, result_path, progress_path, _model_dir = self.args
+
+            def serve():
+                while not self.stop.is_set():
+                    if not os.path.isfile(request_path):
+                        time.sleep(0.005)
+                        continue
+                    payload = _read_fake_worker_request(request_path)
+                    if payload is None:
+                        continue
+                    subtitles._atomic_write_text(progress_path, json.dumps({
+                        'schema': 1,
+                        'completed': len(payload['texts']),
+                        'total': len(payload['texts']),
+                    }))
+                    subtitles._atomic_write_text(result_path, json.dumps({
+                        'schema': 1,
+                        'ok': True,
+                        'translations': list(payload['texts']),
+                    }))
+            self.thread = threading.Thread(target=serve, daemon=True)
+            self.thread.start()
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout=None):
+            time.sleep(min(0.005, float(timeout or 0.005)))
+
+        def terminate(self):
+            self.terminated = True
+            self.alive = False
+            self.exitcode = -15
+            self.stop.set()
+
+        def kill(self):
+            self.terminate()
+
+        def close(self):
+            self.closed = True
+
+    class FakeContext:
+        Process = FakeProcess
+
+    monkeypatch.setattr(
+        subtitles.multiprocessing, 'get_context',
+        lambda _method: FakeContext())
+    try:
         assert subtitles._run_local_model(
-            str(model_dir), [f'job {job}'], None, None) == [f'job {job}']
+            str(model_dir), ['recovered'], None, None) == ['recovered']
+        assert len(processes) == 2
+        assert processes[0].crashes and processes[0].closed
+        assert not processes[1].crashes and processes[1].alive
+    finally:
+        subtitles._shutdown_translation_workers()
 
-    assert len(processes) == 20
-    assert all(
-        process.exitcode == 0
-        and not process.terminated
-        and process.closed
-        for process in processes
-    )
+
+def test_local_model_keeps_worker_warm_after_reported_model_error(
+        monkeypatch, tmp_path):
+    model_dir = tmp_path / 'model'
+    model_dir.mkdir()
+    processes = []
+
+    class FakeProcess:
+        def __init__(self, *, target, args):
+            del target
+            self.args = args
+            self.exitcode = None
+            self.alive = False
+            self.closed = False
+            self.stop = threading.Event()
+            processes.append(self)
+
+        def start(self):
+            self.alive = True
+            request_path, result_path, progress_path, _model_dir = self.args
+
+            def serve():
+                while not self.stop.is_set():
+                    if not os.path.isfile(request_path):
+                        time.sleep(0.005)
+                        continue
+                    payload = _read_fake_worker_request(request_path)
+                    if payload is None:
+                        continue
+                    result = {
+                        'schema': 1,
+                        'ok': False,
+                        'error': 'Local translation failed: RuntimeError',
+                    }
+                    subtitles._atomic_write_text(
+                        result_path, json.dumps(result))
+            self.thread = threading.Thread(target=serve, daemon=True)
+            self.thread.start()
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout=None):
+            time.sleep(min(0.005, float(timeout or 0.005)))
+
+        def terminate(self):
+            self.alive = False
+            self.exitcode = -15
+            self.stop.set()
+
+        def kill(self):
+            self.terminate()
+
+        def close(self):
+            self.closed = True
+
+    class FakeContext:
+        Process = FakeProcess
+
+    monkeypatch.setattr(
+        subtitles.multiprocessing, 'get_context',
+        lambda _method: FakeContext())
+    try:
+        with pytest.raises(
+                subtitles.SubtitleError,
+                match='Local translation failed: RuntimeError'):
+            subtitles._run_local_model(
+                str(model_dir), ['cue'], None, None)
+        assert len(processes) == 1
+        assert processes[0].alive
+    finally:
+        subtitles._shutdown_translation_workers()
+    assert processes[0].closed
 
 
 def test_local_translation_worker_executes_model_and_reports_progress(

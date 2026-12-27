@@ -157,8 +157,9 @@ UAV Browser supports that layout as well as the standard search/result cards.
 
 ## Install and run
 
-Download `UAV_Browser.exe` from the latest GitHub Release. The release build is
-portable, includes ffmpeg, and does not require a Python installation.
+Download `UAV_Browser.zip` from the latest GitHub Release, extract it and run
+`UAV_Browser.exe` (keep the `_internal` folder beside it). The release build is
+portable (onedir), includes ffmpeg, and does not require a Python installation.
 
 From a source checkout:
 

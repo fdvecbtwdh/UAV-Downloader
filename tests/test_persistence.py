@@ -257,7 +257,8 @@ def test_load_csv_handles_corrupt_file(tmp_path):
     assert os.path.exists(str(path) + '.bak')
 
 
-def test_clear_then_save_writes_header_only(tmp_path):
+def test_clear_then_save_writes_empty_queue_store(tmp_path):
+    import sqlite3
     path = tmp_path / 'download_queue.csv'
     mgr = DownloadManager()
     mgr.add_item('https://example.test/r0', state='未完成')
@@ -266,14 +267,40 @@ def test_clear_then_save_writes_header_only(tmp_path):
     mgr.clear_all()
     mgr.save_csv(str(path))
 
-    with open(path, 'r', encoding='utf-8', newline='') as f:
-        rows = list(csv.reader(f))
-    assert rows == [[
-        '狀態', '名稱', '進度', '速度', '網址', '目標',
-        '字幕來源證據', '工作 ID', '網站', '解析度',
-        '檔名範本', '縮圖', '錯誤', '錯誤代碼',
-        '重試次數', '排程時間', '建立時間', '更新時間', '部分匯出驗證',
-    ]]
+    db_path = tmp_path / 'download_queue.sqlite3'
+    assert db_path.is_file()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal'
+        assert conn.execute(
+            'SELECT COUNT(*) FROM queue_items').fetchone()[0] == 0
+    loaded = DownloadManager()
+    loaded.load_csv(str(path))
+    assert loaded.get_items() == []
+
+
+def test_legacy_csv_is_imported_once_into_sqlite_store(tmp_path):
+    import sqlite3
+    path = tmp_path / 'download_queue.csv'
+    with open(path, 'w', encoding='utf-8', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['狀態', '名稱', '進度', '速度', '網址', '目標'])
+        writer.writerow(['已下載', 'Legacy', '100%', '',
+                         'https://jable.tv/videos/legacy/', ''])
+    mgr = DownloadManager()
+    mgr.load_csv(str(path))
+    assert [i.url for i in mgr.get_items()] == ['https://jable.tv/videos/legacy/']
+    # Saving writes SQLite; the legacy CSV is no longer read afterwards.
+    mgr.add_item('https://jable.tv/videos/new/', state='未完成')
+    mgr.save_csv(str(path))
+    with sqlite3.connect(tmp_path / 'download_queue.sqlite3') as conn:
+        assert conn.execute(
+            'SELECT COUNT(*) FROM queue_items').fetchone()[0] == 2
+    reloaded = DownloadManager()
+    reloaded.load_csv(str(path))
+    assert {i.url for i in reloaded.get_items()} == {
+        'https://jable.tv/videos/legacy/',
+        'https://jable.tv/videos/new/',
+    }
 
 
 def test_queue_round_trip_preserves_job_metadata_and_error(tmp_path):

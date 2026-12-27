@@ -4,7 +4,7 @@
 import re
 import cloudscraper
 from uav_downloader.sites.base import *
-from bs4 import BeautifulSoup
+from uav_downloader.sites.htmlparse import make_soup
 from uav_downloader.core import config
 
 class SiteJavdbLive(M3U8Crawler):
@@ -74,7 +74,7 @@ class SiteMIEN321(M3U8Crawler):
             self._url, **config.proxy_request_kwargs())
         if htmlfile.status_code != 200:
             raise Exception(f"Bad url names: {self._url}")
-        soup = BeautifulSoup(htmlfile.content, 'html.parser')
+        soup = make_soup(htmlfile.content)
         self._targetName = soup.find_all('p', class_="group-title")[2].string
         result = re.search(r',"url":".+,"url_next', htmlfile.text)
         if result:
@@ -97,7 +97,7 @@ class SiteAApp11(M3U8Crawler):
             self._url, **config.proxy_request_kwargs())
         if htmlfile.status_code != 200:
             raise Exception(f"Bad url names: {self._url}")
-        soup = BeautifulSoup(htmlfile.content, 'html.parser')
+        soup = make_soup(htmlfile.content)
         self._targetName = soup.find_all('div', class_="title")[2].h1.string
         result = re.search(r'url":"%.+"', htmlfile.text)
         if result:

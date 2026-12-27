@@ -44,9 +44,6 @@ FILES = (
     ('UAV_Browser.version', 'UAV_Browser',
      'UAV Browser - Interactive AV Video Downloader',
      'UAV_Browser.exe'),
-    ('UAV_Watcher.version', 'UAV_Watcher',
-     'UAV Watcher - Unattended New Release Downloader',
-     'UAV_Watcher.exe'),
 )
 
 for path_name, internal_name, description, original_filename in FILES:

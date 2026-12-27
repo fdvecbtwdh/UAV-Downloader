@@ -12,13 +12,14 @@ binaries = []
 hiddenimports = [
     'cloudscraper', 'Crypto.Cipher.AES', 'm3u8',
     'imageio_ffmpeg', 'imageio_ffmpeg.binaries',
-    'customtkinter', 'curl_cffi', '_cffi_backend',
+    'curl_cffi', '_cffi_backend',
     'uav_downloader.core.crashlog', 'certifi', 'faulthandler',
     'uav_downloader.core.updater', 'uav_downloader.build_info',
     'uav_downloader.core.ssl',
     'uav_downloader.subtitles.engine', 'uav_downloader.subtitles.domain',
     'uav_downloader.subtitles.llm', 'uav_downloader.subtitles.settings',
-    'uav_downloader.ui.translation_settings',
+    'uav_downloader.subtitles.presentation',
+    'lxml', 'lxml.etree',
     # HTML desktop frontend (default GUI) and its pywebview/WebView2 host.
     'uav_downloader.web.desktop', 'uav_downloader.web.desktop_server',
     'uav_downloader.web.desktop_service', 'uav_downloader.web.desktop_ui',
@@ -29,7 +30,6 @@ hiddenimports = [
     'uav_downloader.apps.watch_categories',
     'uav_downloader.apps.huangguo_collection',
     'uav_downloader.apps.missav_roles',
-    'uav_downloader.ui.translation_settings',
     'webview', 'webview.platforms.winforms',
     'webview.platforms.edgechromium', 'webview.platforms.win32',
     'clr', 'clr_loader', 'pythonnet', 'bottle', 'proxy_tools',
@@ -40,9 +40,9 @@ hiddenimports = [
 ]
 
 # Collect package data (cloudscraper browser profiles, certifi certs,
-# customtkinter themes, pywebview WebView2 loader/js + pythonnet runtime DLLs)
+# pywebview WebView2 loader/js + pythonnet runtime DLLs)
 for pkg in [
-        'cloudscraper', 'certifi', 'customtkinter', 'curl_cffi',
+        'cloudscraper', 'certifi', 'curl_cffi',
         'imageio_ffmpeg', 'ctranslate2', 'sentencepiece', 'opencc',
         'webview', 'clr_loader', 'pythonnet']:
     tmp = collect_all(pkg)
@@ -94,12 +94,14 @@ a = Analysis(
 finalize_analysis(a, ffmpeg_bundle)
 pyz = PYZ(a.pure)
 
+# onedir build: dist/UAV_Browser/UAV_Browser.exe + dist/UAV_Browser/_internal/.
+# Startup no longer extracts the whole runtime to %TEMP%, and the auto-updater
+# swaps the application folder via an external helper after a restart.
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='UAV_Browser',
     debug=False,
     bootloader_ignore_signals=False,
@@ -108,7 +110,6 @@ exe = EXE(
     # binary or increase the antivirus heuristic surface.
     upx=False,
     upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -116,4 +117,14 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     version='UAV_Browser.version',
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='UAV_Browser',
 )

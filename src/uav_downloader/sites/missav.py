@@ -13,7 +13,7 @@ try:
 except ImportError:
     _use_cffi = False
 from uav_downloader.sites.base import *
-from bs4 import BeautifulSoup
+from uav_downloader.sites.htmlparse import make_soup
 from uav_downloader.i18n import sites as site_i18n
 
 
@@ -220,7 +220,7 @@ class SiteMissAV(M3U8Crawler):
         if og_title:
             self._targetName = og_title.group(1)
         else:
-            soup = BeautifulSoup(htmlfile.content, 'html.parser')
+            soup = make_soup(htmlfile.content)
             meta = soup.find('meta', property='og:title')
             self._targetName = meta.get('content', '') if meta else ''
         self._targetName = enrich_missav_title(self._targetName, self._url)
@@ -443,7 +443,7 @@ class MissAVBrowser:
             if getattr(resp, 'status_code', 0) != 200:
                 return False
             page_url = getattr(resp, 'url', None) or url
-            s = BeautifulSoup(resp.content or b'', 'html.parser')
+            s = make_soup(resp.content or b'')
             videos = cls._parse_videos(s, page_url)
             dynamic = False
             if videos or cls._is_empty_search(s, page_url):

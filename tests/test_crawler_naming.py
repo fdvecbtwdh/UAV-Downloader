@@ -106,7 +106,8 @@ def test_remux_workspace_uses_the_download_destination_volume(
         return str(workspace)
 
     def fake_remux(merged, output, _workdir):
-        shutil.copyfile(merged, output)
+        source = merged[0] if isinstance(merged, (list, tuple)) else merged
+        shutil.copyfile(source, output)
         return True
 
     monkeypatch.setattr(

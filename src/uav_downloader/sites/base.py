@@ -23,7 +23,9 @@ from uav_downloader.core.storage import StorageWriteError, storage_open
 from Crypto.Cipher import AES
 from uav_downloader.core.config import headers
 import concurrent.futures
+import contextlib
 import copy
+import random
 import time
 import subprocess
 import shutil
@@ -316,7 +318,15 @@ class _SpeedLimiter:
                     self._tokens -= take
                     nbytes -= take
                 if nbytes > 0:
-                    self._changed.wait(timeout=min(0.05, max(0.001, nbytes / self._limit_bps)))
+                    # Wait until enough tokens have accrued for the next
+                    # take, capped so cancellation or a limit change is
+                    # noticed promptly. The bucket never holds more than
+                    # 0.1s of budget, so cap the wait target accordingly.
+                    target = min(float(nbytes), max(1.0, self._limit_bps * 0.1))
+                    needed = target - self._tokens
+                    wait_timeout = min(
+                        0.25, max(0.001, needed / self._limit_bps))
+                    self._changed.wait(timeout=wait_timeout)
         return True
 
 speed_limiter = _SpeedLimiter()
@@ -381,6 +391,36 @@ def _copy_cached_segment(path, out):
             block = part.read(1024 * 1024)
         if size:
             raise StorageWriteError(path, OSError(errno.EIO, 'Segment size changed during copy'))
+
+
+def _check_cached_segment(path):
+    """Validate a cached segment in place without copying its payload."""
+    try:
+        size = _segment_size(path)
+        source = storage_open(path, 'rb')
+    except StorageWriteError as exc:
+        if isinstance(exc.cause, FileNotFoundError):
+            raise _SegmentLost from exc
+        raise
+    except FileNotFoundError as exc:
+        raise _SegmentLost from exc
+    except OSError as exc:
+        raise StorageWriteError(path, exc, operation='inspect cached segment') from exc
+    with source as part:
+        head = part.read(188)
+    if size < 188 or not _is_valid_ts_segment(head):
+        raise _SegmentLost
+
+
+def _concat_list_entry(path):
+    folder = _ffmpeg_safe_dir(os.path.dirname(os.path.abspath(path)))
+    normalized = os.path.join(folder, os.path.basename(path))
+    if os.name == 'nt':
+        normalized = normalized.replace('\\', '/')
+    else:
+        normalized = normalized.replace('\\', '\\\\')
+    escaped = normalized.replace("'", "'\\''")
+    return f"file '{escaped}'\n"
 
 
 _FFMPEG_PATH = None
@@ -560,20 +600,23 @@ def _get_cffi_session():
 
 
 def _get_cffi_limited_session(timeout):
-    from curl_cffi import CurlOpt
     session = getattr(_cffi_tls, 'limited_session', None)
     if session is None:
         session = _cffi_requests.Session(
             impersonate='chrome', cookies=_get_cffi_session().cookies.jar)
         _cffi_tls.limited_session = session
-    # Intentional callback waits must not consume a total transfer deadline.
-    # Keep connection and stalled-network protection, isolated from ordinary GETs.
-    session.curl_options.update({
-        CurlOpt.TIMEOUT_MS: 0,
-        CurlOpt.CONNECTTIMEOUT_MS: int(timeout * 1000),
-        CurlOpt.LOW_SPEED_LIMIT: 1,
-        CurlOpt.LOW_SPEED_TIME: max(1, int(timeout)),
-    })
+        _cffi_tls.limited_timeout = None
+    if getattr(_cffi_tls, 'limited_timeout', None) != timeout:
+        from curl_cffi import CurlOpt
+        # Intentional callback waits must not consume a total transfer deadline.
+        # Keep connection and stalled-network protection, isolated from ordinary GETs.
+        session.curl_options.update({
+            CurlOpt.TIMEOUT_MS: 0,
+            CurlOpt.CONNECTTIMEOUT_MS: int(timeout * 1000),
+            CurlOpt.LOW_SPEED_LIMIT: 1,
+            CurlOpt.LOW_SPEED_TIME: max(1, int(timeout)),
+        })
+        _cffi_tls.limited_timeout = timeout
     return session
 
 
@@ -1049,30 +1092,43 @@ class M3U8Crawler:
                 prefix='uav-remux-', dir=self._dest_folder)
         except OSError as exc:
             raise StorageWriteError(self._dest_folder, exc) from exc
-        merged = os.path.join(workdir, 'merged.ts')
         out_mp4 = os.path.join(workdir, 'out.mp4')
         published = False
         try:
+            segments = []
             remaining = n
-            with storage_open(merged, 'wb') as out:
-                for idx, ts_url in enumerate(self._tsList):
-                    if self._cancel_job:
-                        return 0
-                    seg = self._seg_savename(idx)
-                    _copy_cached_segment(seg, out)
-                    remaining -= 1
-                    print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
+            for idx, ts_url in enumerate(self._tsList):
+                if self._cancel_job:
+                    return 0
+                seg = self._seg_savename(idx)
+                _check_cached_segment(seg)
+                segments.append(seg)
+                remaining -= 1
+                print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
             print()
             if self._cancel_job:
                 return 0
 
-            ok = self._remux_to_mp4(merged, out_mp4, workdir)
+            ok = self._remux_to_mp4(segments, out_mp4, workdir)
             if self._cancel_job:
                 return 0
             if ok:
                 moved = self._cancellable_move(out_mp4, part)
             else:
                 print('[合成] ffmpeg 無法使用或重新封裝失敗，改用原始合併（檔案可播放，但部分播放器/NAS 拖曳進度可能異常）', flush=True)
+                merged = os.path.join(workdir, 'merged.ts')
+                remaining = n
+                with storage_open(merged, 'wb') as out:
+                    for idx, ts_url in enumerate(self._tsList):
+                        if self._cancel_job:
+                            return 0
+                        seg = self._seg_savename(idx)
+                        _copy_cached_segment(seg, out)
+                        remaining -= 1
+                        print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
+                print()
+                if self._cancel_job:
+                    return 0
                 moved = self._cancellable_move(merged, part)
             if self._cancel_job or not moved:
                 if os.path.exists(part):
@@ -1104,11 +1160,26 @@ class M3U8Crawler:
             print('[合成] 找不到 ffmpeg，略過重新封裝', flush=True)
             return False
         ff_dir = _ffmpeg_safe_dir(workdir)
-        in_arg = os.path.join(ff_dir, os.path.basename(merged_ts))
+        if isinstance(merged_ts, (list, tuple)):
+            list_path = os.path.join(workdir, 'concat.txt')
+            try:
+                with storage_open(list_path, 'wb') as list_file:
+                    for seg in merged_ts:
+                        list_file.write(_concat_list_entry(seg).encode('utf-8'))
+            except StorageWriteError:
+                raise
+            except Exception as e:
+                print(f'[合成] ffmpeg 執行錯誤: {e}', flush=True)
+                return False
+            list_arg = os.path.join(ff_dir, os.path.basename(list_path))
+            input_args = ['-f', 'concat', '-safe', '0', '-i', list_arg]
+        else:
+            in_arg = os.path.join(ff_dir, os.path.basename(merged_ts))
+            input_args = ['-i', in_arg]
         out_arg = os.path.join(ff_dir, os.path.basename(out_mp4))
         log_path = os.path.join(workdir, 'ffmpeg.log')
         cmd = [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error',
-               '-fflags', '+genpts', '-i', in_arg,
+               '-fflags', '+genpts', *input_args,
                '-c', 'copy', '-movflags', '+faststart',
                '-avoid_negative_ts', 'make_zero', out_arg]
         print('正在重新封裝為可正常拖曳的 MP4 ...', flush=True)
@@ -1328,7 +1399,7 @@ class M3U8Crawler:
                 content_ts = response.content
             elif throttled:
                 payload = bytearray()
-                for chunk in response.iter_content(chunk_size=64 * 1024):
+                for chunk in response.iter_content(chunk_size=1 << 20):
                     if self._cancel_job:
                         return False
                     if chunk:
@@ -1414,38 +1485,65 @@ class M3U8Crawler:
                 except Exception:
                     pass  # Cleanup must not replace the download outcome.
 
-    def _run_segment_round(self, tasks):
-        executor = concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers)
+    def _run_segment_tasks(self, executor, tasks):
+        # Keep a bounded window of futures in flight instead of submitting a
+        # whole playlist up front; finish one and feed the next.
+        window = max(1, int(getattr(self, '_max_workers', 1) or 1)) * 2
+        pending = set()
+        task_iter = iter(tasks)
         try:
-            with executor:
-                self._t2_executor = executor
-                if self._cancel_job:
-                    # Stop may have run just before the pool became visible.
-                    # Do not allocate one cancelled/no-op future per segment.
-                    if self._storage_error is not None:
-                        raise self._storage_error
-                    return
-                try:
-                    # map submits eagerly on supported Python versions. Stop can
-                    # shut down this pool before its last submit has happened.
-                    results = executor.map(self._scrape, tasks, timeout=None)
-                except RuntimeError as exc:
-                    if not (self._cancel_job and type(exc) is RuntimeError
-                            and exc.args == ('cannot schedule new futures after shutdown',)):
+            while True:
+                while len(pending) < window:
+                    try:
+                        task = next(task_iter)
+                    except StopIteration:
+                        break
+                    try:
+                        future = executor.submit(self._scrape, task)
+                    except RuntimeError as exc:
+                        if (self._cancel_job and type(exc) is RuntimeError
+                                and exc.args == ('cannot schedule new futures after shutdown',)):
+                            task_iter = iter(())
+                            break
                         raise
-                else:
-                    # Worker exceptions belong to the result iterator, not to
-                    # submission; never mistake one for an expected shutdown.
-                    for _ in results:
-                        pass
-        except concurrent.futures.CancelledError:
-            if self._storage_error is None and not self._cancel_job:
-                raise
+                    pending.add(future)
+                if not pending:
+                    break
+                done, pending = concurrent.futures.wait(
+                    pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    future.result()
         finally:
-            # __exit__ has joined active writers, including a writer whose
-            # on-disk error was recorded after another future was cancelled.
-            if self._t2_executor is executor:
-                self._t2_executor = None
+            for future in pending:
+                future.cancel()
+
+    def _run_segment_round(self, tasks, executor=None):
+        stack = contextlib.ExitStack() if executor is None else None
+        try:
+            if executor is None:
+                executor = stack.enter_context(
+                    concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers))
+            self._t2_executor = executor
+            if self._cancel_job:
+                # Stop may have run just before the pool became visible.
+                # Do not allocate one cancelled/no-op future per segment.
+                if self._storage_error is not None:
+                    raise self._storage_error
+                return
+            try:
+                self._run_segment_tasks(executor, tasks)
+            except concurrent.futures.CancelledError:
+                if self._storage_error is None and not self._cancel_job:
+                    raise
+        finally:
+            try:
+                if stack is not None:
+                    stack.close()
+            finally:
+                # __exit__ has joined active writers, including a writer whose
+                # on-disk error was recorded after another future was cancelled.
+                if getattr(self, '_t2_executor', None) is executor:
+                    self._t2_executor = None
         if self._storage_error is not None:
             raise self._storage_error
 
@@ -1472,36 +1570,47 @@ class M3U8Crawler:
         self._cached_at_start = total - self._job_total if self.respect_segment_denials else 0
         if self._cached_at_start and getattr(self, '_progress_callback', None):
             self._progress_callback(self._cached_at_start, total, 0)
-        for round_num in range(1, max_rounds + 1):
-            if not self._pending_set or self._cancel_job:
-                break
-            tasks = [t for t in self._pending_set if t[0] not in self._denied_indices]
-            if not tasks:
-                break
-            self._round_failures = {}
-            if self.respect_segment_denials:
-                tasks.sort(key=lambda task: task[0])
-                if round_num == 1 and self._cached_at_start:
-                    # On resume, do not spend a whole batch before learning
-                    # whether the first missing segment is still refused.
-                    first = tasks[0]
-                    self._scrape(first)
-                    tasks = tasks[1:]
-                    if first[0] in self._denied_indices:
-                        self._denial_deferred = len(tasks)
-                        break
-            self._run_segment_round(tasks)
-            still_pending = len(self._pending_set)
-            if self._denial_deferred or still_pending == len(self._denied_indices):
-                break
-            if round_num < max_rounds:
-                print(f'\n重試第 {round_num} 次，剩餘 {still_pending} 片段...', flush=True)
-                if not self._cancel_job:
-                    delay = min(
-                        retry_base_delay * round_num,
-                        retry_max_delay)
-                    if delay > 0:
-                        time.sleep(delay)
+        executor = None
+        stack = contextlib.ExitStack()
+        try:
+            for round_num in range(1, max_rounds + 1):
+                if not self._pending_set or self._cancel_job:
+                    break
+                tasks = [t for t in self._pending_set if t[0] not in self._denied_indices]
+                if not tasks:
+                    break
+                self._round_failures = {}
+                if self.respect_segment_denials:
+                    tasks.sort(key=lambda task: task[0])
+                    if round_num == 1 and self._cached_at_start:
+                        # On resume, do not spend a whole batch before learning
+                        # whether the first missing segment is still refused.
+                        first = tasks[0]
+                        self._scrape(first)
+                        tasks = tasks[1:]
+                        if first[0] in self._denied_indices:
+                            self._denial_deferred = len(tasks)
+                            break
+                if executor is None:
+                    executor = stack.enter_context(
+                        concurrent.futures.ThreadPoolExecutor(max_workers=self._max_workers))
+                self._run_segment_round(tasks, executor)
+                still_pending = len(self._pending_set)
+                if self._denial_deferred or still_pending == len(self._denied_indices):
+                    break
+                if round_num < max_rounds:
+                    print(f'\n重試第 {round_num} 次，剩餘 {still_pending} 片段...', flush=True)
+                    if not self._cancel_job:
+                        delay = min(
+                            retry_base_delay * round_num,
+                            retry_max_delay)
+                        if delay > 0:
+                            time.sleep(delay * random.uniform(0.8, 1.2))
+        finally:
+            stack.close()
+
+        if self._storage_error is not None:
+            raise self._storage_error
 
         spent = time.time() - self._speed_start
         if not self._cancel_job:

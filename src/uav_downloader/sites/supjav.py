@@ -21,7 +21,7 @@ from urllib.parse import quote, urlsplit, urljoin, parse_qsl, urlencode
 from uav_downloader.sites.base import *
 from uav_downloader.sites.base import _get_session
 from uav_downloader.sites.missav import _unpack_js_eval
-from bs4 import BeautifulSoup
+from uav_downloader.sites.htmlparse import make_soup
 from uav_downloader.i18n import sites as site_i18n
 from uav_downloader.core import config
 
@@ -43,7 +43,7 @@ def _make_scraper():
 
 
 def _extract_tv_link(html_text):
-    soup = BeautifulSoup(html_text, 'html.parser')
+    soup = make_soup(html_text)
     for a in soup.select('a[data-link]'):
         if a.get_text(strip=True) == 'TV':
             return a.get('data-link', '')
@@ -81,10 +81,7 @@ def _strip_fake_header(data):
     return b''
 
 
-def _server_links(html_text):
-    """Return {SERVER_NAME: data_link} for every .btn-server anchor on a SupJav
-    video page, including EVS, VAS and LUC added in 2026."""
-    soup = BeautifulSoup(html_text, 'html.parser')
+def _server_links_from_soup(soup):
     out = {}
     for a in soup.select('a.btn-server[data-link]'):
         name = a.get_text(strip=True).upper()
@@ -92,6 +89,12 @@ def _server_links(html_text):
         if name and link and name not in out:
             out[name] = link
     return out
+
+
+def _server_links(html_text):
+    """Return {SERVER_NAME: data_link} for every .btn-server anchor on a SupJav
+    video page, including EVS, VAS and LUC added in 2026."""
+    return _server_links_from_soup(make_soup(html_text))
 
 
 def _streamtape_direct_url(html_text):
@@ -256,7 +259,7 @@ def _extract_voe_m3u8(html_text):
     The provider's loader performs ROT13, removes noise pairs, Base64-decodes,
     subtracts three, reverses, then decodes JSON. No remote code is evaluated.
     """
-    soup = BeautifulSoup(html_text, 'html.parser')
+    soup = make_soup(html_text)
     for script in soup.select('script[type="application/json"]'):
         try:
             payload = json.loads(script.get_text())
@@ -412,8 +415,8 @@ class SiteSupJav(M3U8Crawler):
             if reason != 'ok':
                 raise Exception(f"頁面解析失敗（版面改版或影片不存在）: {self._url}")
 
-            soup = BeautifulSoup(htmlfile.text, 'html.parser')
-            servers = _server_links(htmlfile.text)
+            soup = make_soup(htmlfile.text)
+            servers = _server_links_from_soup(soup)
             if not servers:
                 raise Exception("此影片沒有可用的伺服器來源（版面改版？）")
 
@@ -617,7 +620,7 @@ class SiteSupJav(M3U8Crawler):
                     received = 0
                     with storage_open(part, 'r+b', buffering=0) as target:
                         target.seek(cursor)
-                        for chunk in response.iter_content(chunk_size=262144):
+                        for chunk in response.iter_content(chunk_size=1 << 20):
                             if self._cancel_job or stop_event.is_set():
                                 break
                             if not chunk:
@@ -821,8 +824,12 @@ class SupJavBrowser:
         def _validate(resp):
             if not 200 <= resp.status_code < 300:
                 return False
-            s = BeautifulSoup(resp.content, 'html.parser')
-            return bool(s.select('div.post a[href*=".html"]')) or _is_empty_search(s)
+            s = make_soup(resp.content)
+            ok = bool(s.select('div.post a[href*=".html"]')) or _is_empty_search(s)
+            if ok:
+                validated['soup'] = s
+            return ok
+        validated = {}
         resp, host, reason = fetch_with_mirrors(cls._get_scraper(), url, 'supjav', _validate)
         if reason == 'blocked':
             raise MirrorsBlockedError(url)
@@ -830,7 +837,7 @@ class SupJavBrowser:
             raise RuntimeError(
                 'SupJav returned an unrecognized listing page. '
                 'Check the network/proxy and Cloudflare settings, then retry.')
-        soup = BeautifulSoup(resp.content, 'html.parser')
+        soup = validated.get('soup') or make_soup(resp.content)
         return _parse_videos(soup)
 
     @classmethod

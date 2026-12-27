@@ -11,6 +11,7 @@ provider; video and audio always remain on the computer.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import math
@@ -203,7 +204,7 @@ REAZONSPEECH_REQUIRED_FILES = {
         '5ea3f02ee15e1af3fbf786568dd3f5ed85e67b302883e4cb763cf8ec2c93bb5a',
     ),
 }
-REAZONSPEECH_BATCH_SIZE = 4
+REAZONSPEECH_BATCH_SIZE = 12
 REAZONSPEECH_MAX_BATCH_BYTES = 8 * 1024 * 1024
 REAZONSPEECH_PIPELINE_VERSION = (
     'reazonspeech-k2-v2-sherpa-onnx-v1.13.4-context-batch-v1')
@@ -304,6 +305,10 @@ WHISPER_SAMPLE_RATE = 16_000
 WHISPER_BATCH_SIZE = 180
 ASR_TEMP_RESERVE_BYTES = 64 * 1024 * 1024
 SUBTITLE_PROCESS_HEARTBEAT_SECONDS = 1.0
+SUBTITLE_PROCESS_POLL_MIN_SECONDS = 0.05
+SUBTITLE_PROCESS_POLL_MAX_SECONDS = 0.2
+SUBTITLE_PROCESS_PROGRESS_PROBE_INTERVAL_SECONDS = 0.5
+SUBTITLE_PROCESS_DISK_CHECK_INTERVAL_SECONDS = 0.5
 AUDIO_EXTRACTION_TIMEOUT_SECONDS = 30 * 60
 VAD_MIN_TIMEOUT_SECONDS = 5 * 60
 WHISPER_MIN_TIMEOUT_SECONDS = 15 * 60
@@ -1820,8 +1825,10 @@ def _wait_for_process(
     last_progress = started
     next_heartbeat = started
     next_disk_check = started
+    next_progress_probe = started
     missing_probe = object()
     previous_probe = missing_probe
+    poll_interval = SUBTITLE_PROCESS_POLL_MIN_SECONDS
 
     while process.poll() is None:
         if cancel_check and cancel_check():
@@ -1830,35 +1837,64 @@ def _wait_for_process(
         now = time.monotonic()
         if disk_guard_path and now >= next_disk_check:
             _ensure_asr_temp_space(disk_guard_path)
-            next_disk_check = now + 0.5
+            next_disk_check = (
+                now + SUBTITLE_PROCESS_DISK_CHECK_INTERVAL_SECONDS)
 
-        if progress_probe is not None:
+        if progress_probe is not None and now >= next_progress_probe:
             try:
                 current_probe = progress_probe()
             except (OSError, ValueError):
                 current_probe = previous_probe
+            next_progress_probe = (
+                now + SUBTITLE_PROCESS_PROGRESS_PROBE_INTERVAL_SECONDS)
             if previous_probe is missing_probe:
                 previous_probe = current_probe
             elif current_probe != previous_probe:
                 previous_probe = current_probe
                 last_progress = now
+                poll_interval = SUBTITLE_PROCESS_POLL_MIN_SECONDS
 
         if heartbeat_callback is not None and now >= next_heartbeat:
             heartbeat_callback()
             next_heartbeat = now + SUBTITLE_PROCESS_HEARTBEAT_SECONDS
 
-        if (
-                timeout_seconds is not None
-                and now - started >= max(0.05, float(timeout_seconds))):
-            raise SubtitleProcessTimeout(
-                'Subtitle process stopped responding')
-        if (
-                stall_timeout_seconds is not None
-                and now - last_progress
-                >= max(0.05, float(stall_timeout_seconds))):
-            raise SubtitleProcessTimeout(
-                'Subtitle process stopped responding')
-        time.sleep(0.05)
+        timeout_limit = None
+        if timeout_seconds is not None:
+            timeout_limit = max(0.05, float(timeout_seconds))
+            if now - started >= timeout_limit:
+                raise SubtitleProcessTimeout(
+                    'Subtitle process stopped responding')
+        stall_limit = None
+        if stall_timeout_seconds is not None:
+            stall_limit = max(0.05, float(stall_timeout_seconds))
+            if now - last_progress >= stall_limit:
+                raise SubtitleProcessTimeout(
+                    'Subtitle process stopped responding')
+
+        sleep_for = poll_interval
+        if timeout_limit is not None:
+            remaining = timeout_limit - (now - started)
+            if remaining > 0:
+                sleep_for = min(sleep_for, remaining)
+        if stall_limit is not None:
+            remaining = stall_limit - (now - last_progress)
+            if remaining > 0:
+                sleep_for = min(sleep_for, remaining)
+        if heartbeat_callback is not None:
+            remaining = next_heartbeat - now
+            if remaining > 0:
+                sleep_for = min(sleep_for, remaining)
+        if progress_probe is not None:
+            remaining = next_progress_probe - now
+            if remaining > 0:
+                sleep_for = min(sleep_for, remaining)
+        if disk_guard_path:
+            remaining = next_disk_check - now
+            if remaining > 0:
+                sleep_for = min(sleep_for, remaining)
+        time.sleep(max(0.001, sleep_for))
+        poll_interval = min(
+            SUBTITLE_PROCESS_POLL_MAX_SECONDS, poll_interval * 1.5)
 
 
 def _vad_timeout_seconds(audio_duration: Optional[float]) -> float:
@@ -2044,6 +2080,111 @@ def _slice_pcm16_wav(
     except (OSError, EOFError, wave.Error) as exc:
         raise _asr_failure('audio') from exc
     return (end_frame - start_frame) / float(WHISPER_SAMPLE_RATE)
+
+
+def _recognition_vad_executable(whisper_exe: str) -> str:
+    runtime_dir = os.path.dirname(os.path.abspath(whisper_exe))
+    vad_exe = os.path.join(
+        runtime_dir, 'whisper-vad-speech-segments.exe')
+    if not os.path.isfile(whisper_exe) or not os.path.isfile(vad_exe):
+        raise _asr_failure('runtime')
+    return vad_exe
+
+
+def _create_recognition_work_dir(wav_path: str, prefix: str) -> str:
+    try:
+        return tempfile.mkdtemp(
+            prefix=prefix,
+            dir=os.path.dirname(os.path.abspath(wav_path)))
+    except OSError as exc:
+        raise _asr_failure('runtime') from exc
+
+
+def _prepare_recognition_windows(
+        wav_path: str, work_dir: str, vad_exe: str, vad_model: str,
+        cancel_check: Optional[CancelCheck],
+        progress_callback: Optional[ProgressCallback] = None,
+) -> Optional[tuple[list[SpeechIsland], list[str], list[float]]]:
+    """Run shared VAD/window preparation and slice every window WAV."""
+    total_frames, audio_duration = _validate_pcm16_wav(wav_path)
+    islands = _run_external_vad(
+        vad_exe, vad_model, wav_path, work_dir, cancel_check,
+        audio_duration=audio_duration,
+        progress_callback=progress_callback)
+    clamped: list[SpeechIsland] = []
+    for island in islands:
+        if island.start > audio_duration + 0.5:
+            raise SubtitleError(
+                'Speech detection returned invalid timing')
+        start = min(max(0.0, island.start), audio_duration)
+        end = min(max(0.0, island.end), audio_duration)
+        if end <= start:
+            raise SubtitleError(
+                'Speech detection returned invalid timing')
+        clamped.append(SpeechIsland(start, end))
+    islands = _merge_speech_islands(clamped)
+    if not islands:
+        return None
+    windows = _build_recognition_windows(islands, audio_duration)
+    _notify(progress_callback, 'transcribe_ja', 0)
+    slice_bytes = sum(
+        (
+            max(
+                0,
+                min(
+                    total_frames,
+                    int(round(window.end * WHISPER_SAMPLE_RATE)),
+                )
+                - max(
+                    0,
+                    min(
+                        total_frames,
+                        int(round(window.start * WHISPER_SAMPLE_RATE)),
+                    ),
+                ),
+            )
+            * 2
+            + 44
+        )
+        for window in windows
+    )
+    _ensure_asr_temp_space(work_dir, slice_bytes)
+
+    relative_wavs: list[str] = []
+    window_durations: list[float] = []
+    for index, window in enumerate(windows):
+        _check_cancel(cancel_check)
+        relative_path = f'island-{index:05d}.wav'
+        relative_wavs.append(relative_path)
+        window_durations.append(_slice_pcm16_wav(
+            wav_path,
+            os.path.join(work_dir, relative_path),
+            window,
+            total_frames,
+        ))
+    return windows, relative_wavs, window_durations
+
+
+def _write_recognition_srt(
+        output_base: str, recognized: list[RecognizedSegment],
+        progress_callback: Optional[ProgressCallback] = None) -> str:
+    srt_cues = [
+        SrtCue(
+            str(index),
+            (
+                f'{_format_srt_timestamp(cue.start)} --> '
+                f'{_format_srt_timestamp(cue.end)}'),
+            cue.text,
+        )
+        for index, cue in enumerate(recognized, start=1)
+    ]
+    result = output_base + '.srt'
+    try:
+        _atomic_write_text(result, render_srt(srt_cues))
+    except OSError as exc:
+        raise _asr_failure('runtime') from exc
+    _notify(progress_callback, 'transcribe_ja', 100)
+    return result
 
 
 _CLI_TIMESTAMP_RE = re.compile(
@@ -2276,75 +2417,15 @@ def _run_whisper(exe: str, model: str, vad_model: str, wav_path: str,
                  progress_callback: Optional[ProgressCallback] = None,
                  ) -> Optional[str]:
     del log_path  # All ASR logs live only in the private per-run temp folder.
-    runtime_dir = os.path.dirname(os.path.abspath(exe))
-    vad_exe = os.path.join(
-        runtime_dir, 'whisper-vad-speech-segments.exe')
-    if not os.path.isfile(exe) or not os.path.isfile(vad_exe):
-        raise _asr_failure('runtime')
-
+    vad_exe = _recognition_vad_executable(exe)
+    work_dir = _create_recognition_work_dir(wav_path, 'uav-asr-')
     try:
-        work_dir = tempfile.mkdtemp(
-            prefix='uav-asr-',
-            dir=os.path.dirname(os.path.abspath(wav_path)))
-    except OSError as exc:
-        raise _asr_failure('runtime') from exc
-    try:
-        total_frames, audio_duration = _validate_pcm16_wav(wav_path)
-        islands = _run_external_vad(
-            vad_exe, vad_model, wav_path, work_dir, cancel_check,
-            audio_duration=audio_duration,
-            progress_callback=progress_callback)
-        clamped: list[SpeechIsland] = []
-        for island in islands:
-            if island.start > audio_duration + 0.5:
-                raise SubtitleError(
-                    'Speech detection returned invalid timing')
-            start = min(max(0.0, island.start), audio_duration)
-            end = min(max(0.0, island.end), audio_duration)
-            if end <= start:
-                raise SubtitleError(
-                    'Speech detection returned invalid timing')
-            clamped.append(SpeechIsland(start, end))
-        islands = _merge_speech_islands(clamped)
-        if not islands:
+        prepared = _prepare_recognition_windows(
+            wav_path, work_dir, vad_exe, vad_model,
+            cancel_check, progress_callback)
+        if prepared is None:
             return None
-        windows = _build_recognition_windows(islands, audio_duration)
-        _notify(progress_callback, 'transcribe_ja', 0)
-        slice_bytes = sum(
-            (
-                max(
-                    0,
-                    min(
-                        total_frames,
-                        int(round(window.end * WHISPER_SAMPLE_RATE)),
-                    )
-                    - max(
-                        0,
-                        min(
-                            total_frames,
-                            int(round(window.start * WHISPER_SAMPLE_RATE)),
-                        ),
-                    ),
-                )
-                * 2
-                + 44
-            )
-            for window in windows
-        )
-        _ensure_asr_temp_space(work_dir, slice_bytes)
-
-        relative_wavs: list[str] = []
-        window_durations: list[float] = []
-        for index, window in enumerate(windows):
-            _check_cancel(cancel_check)
-            relative_path = f'island-{index:05d}.wav'
-            relative_wavs.append(relative_path)
-            window_durations.append(_slice_pcm16_wav(
-                wav_path,
-                os.path.join(work_dir, relative_path),
-                window,
-                total_frames,
-            ))
+        windows, relative_wavs, window_durations = prepared
 
         recognized: list[RecognizedSegment] = []
         for batch_index, batch_start in enumerate(
@@ -2379,23 +2460,8 @@ def _run_whisper(exe: str, model: str, vad_model: str, wav_path: str,
         if not recognized:
             raise SubtitleError(
                 'Speech was detected but no valid subtitle cues were produced')
-        srt_cues = [
-            SrtCue(
-                str(index),
-                (
-                    f'{_format_srt_timestamp(cue.start)} --> '
-                    f'{_format_srt_timestamp(cue.end)}'),
-                cue.text,
-            )
-            for index, cue in enumerate(recognized, start=1)
-        ]
-        result = output_base + '.srt'
-        try:
-            _atomic_write_text(result, render_srt(srt_cues))
-        except OSError as exc:
-            raise _asr_failure('runtime') from exc
-        _notify(progress_callback, 'transcribe_ja', 100)
-        return result
+        return _write_recognition_srt(
+            output_base, recognized, progress_callback)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -2789,80 +2855,19 @@ def _run_reazonspeech(
         outcome_callback: Optional[RecognitionOutcomeCallback] = None,
 ) -> Optional[str]:
     del log_path
-    runtime_dir = os.path.dirname(os.path.abspath(whisper_exe))
-    vad_exe = os.path.join(
-        runtime_dir, 'whisper-vad-speech-segments.exe')
-    if (
-            not os.path.isfile(whisper_exe)
-            or not os.path.isfile(vad_exe)):
-        raise _asr_failure('runtime')
+    vad_exe = _recognition_vad_executable(whisper_exe)
     _verify_reazonspeech_install(
         pack_root, cancel_check=cancel_check)
 
+    work_dir = _create_recognition_work_dir(
+        wav_path, 'uav-reazonspeech-')
     try:
-        work_dir = tempfile.mkdtemp(
-            prefix='uav-reazonspeech-',
-            dir=os.path.dirname(os.path.abspath(wav_path)))
-    except OSError as exc:
-        raise _asr_failure('runtime') from exc
-    try:
-        total_frames, audio_duration = _validate_pcm16_wav(wav_path)
-        islands = _run_external_vad(
-            vad_exe, vad_model, wav_path, work_dir, cancel_check,
-            audio_duration=audio_duration,
-            progress_callback=progress_callback)
-        clamped: list[SpeechIsland] = []
-        for island in islands:
-            if island.start > audio_duration + 0.5:
-                raise SubtitleError(
-                    'Speech detection returned invalid timing')
-            start = min(max(0.0, island.start), audio_duration)
-            end = min(max(0.0, island.end), audio_duration)
-            if end <= start:
-                raise SubtitleError(
-                    'Speech detection returned invalid timing')
-            clamped.append(SpeechIsland(start, end))
-        islands = _merge_speech_islands(clamped)
-        if not islands:
+        prepared = _prepare_recognition_windows(
+            wav_path, work_dir, vad_exe, vad_model,
+            cancel_check, progress_callback)
+        if prepared is None:
             return None
-        windows = _build_recognition_windows(islands, audio_duration)
-        _notify(progress_callback, 'transcribe_ja', 0)
-        slice_bytes = sum(
-            (
-                max(
-                    0,
-                    min(
-                        total_frames,
-                        int(round(window.end * WHISPER_SAMPLE_RATE)),
-                    )
-                    - max(
-                        0,
-                        min(
-                            total_frames,
-                            int(round(
-                                window.start * WHISPER_SAMPLE_RATE)),
-                        ),
-                    ),
-                )
-                * 2
-                + 44
-            )
-            for window in windows
-        )
-        _ensure_asr_temp_space(work_dir, slice_bytes)
-
-        relative_wavs: list[str] = []
-        window_durations: list[float] = []
-        for index, window in enumerate(windows):
-            _check_cancel(cancel_check)
-            relative_path = f'island-{index:05d}.wav'
-            relative_wavs.append(relative_path)
-            window_durations.append(_slice_pcm16_wav(
-                wav_path,
-                os.path.join(work_dir, relative_path),
-                window,
-                total_frames,
-            ))
+        windows, relative_wavs, window_durations = prepared
 
         try:
             recognized: list[RecognizedSegment] = []
@@ -2914,22 +2919,8 @@ def _run_reazonspeech(
                 outcome_callback(RECOGNITION_PROFILES['balanced'], True)
             return result
 
-        srt_cues = [
-            SrtCue(
-                str(index),
-                (
-                    f'{_format_srt_timestamp(cue.start)} --> '
-                    f'{_format_srt_timestamp(cue.end)}'),
-                cue.text,
-            )
-            for index, cue in enumerate(recognized, start=1)
-        ]
-        result = output_base + '.srt'
-        try:
-            _atomic_write_text(result, render_srt(srt_cues))
-        except OSError as exc:
-            raise _asr_failure('runtime') from exc
-        _notify(progress_callback, 'transcribe_ja', 100)
+        result = _write_recognition_srt(
+            output_base, recognized, progress_callback)
         if outcome_callback:
             outcome_callback(RECOGNITION_PROFILES['auto'], False)
         return result
@@ -3485,140 +3476,132 @@ def _validate_translation_worker_request(
     return os.path.abspath(model_dir), list(texts), target_token
 
 
-def _run_local_model_in_process(
-        model_dir: str, texts: list[str],
-        target_token: Optional[str],
-        cancel_check: Optional[CancelCheck],
-        progress_callback: Optional[TranslationProgressCallback] = None,
-) -> list[str]:
-    """Run CTranslate2 inside the disposable translation worker process."""
-    _check_cancel(cancel_check)
-    try:
-        import ctranslate2
-        import sentencepiece as sentencepiece
-    except Exception as exc:
-        raise SubtitleError(
-            'Local translation runtime is unavailable; reinstall the app') from exc
+class _LocalTranslationRuntime:
+    """Loaded tokenizers and CTranslate2 translator reused by warm workers."""
 
-    _check_cancel(cancel_check)
-    source_processor = sentencepiece.SentencePieceProcessor(
-        model_file=os.path.join(model_dir, 'source.spm'))
-    target_processor = sentencepiece.SentencePieceProcessor(
-        model_file=os.path.join(model_dir, 'target.spm'))
-    source_vocabulary = None
-    vocabulary_path = os.path.join(model_dir, 'vocab.json')
-    if os.path.isfile(vocabulary_path):
+    def __init__(self, model_dir: str) -> None:
         try:
-            with open(vocabulary_path, 'r', encoding='utf-8') as handle:
-                vocabulary_payload = json.load(handle)
-            if (
-                    not isinstance(vocabulary_payload, dict)
-                    or '<unk>' not in vocabulary_payload):
-                raise ValueError('invalid tokenizer vocabulary')
-            source_vocabulary = frozenset(
-                str(token) for token in vocabulary_payload)
-        except (OSError, TypeError, ValueError) as exc:
+            import ctranslate2
+            import sentencepiece as sentencepiece
+        except Exception as exc:
             raise SubtitleError(
-                'Local translation tokenizer vocabulary is invalid') from exc
-    threads = max(1, min(8, (os.cpu_count() or 4) - 1))
-    try:
-        _check_cancel(cancel_check)
-        translator = ctranslate2.Translator(
-            model_dir, device='cpu', compute_type='int8',
-            inter_threads=1, intra_threads=threads)
+                'Local translation runtime is unavailable; reinstall the app'
+            ) from exc
+
+        self.model_dir = os.path.abspath(model_dir)
+        self.source_processor = sentencepiece.SentencePieceProcessor(
+            model_file=os.path.join(self.model_dir, 'source.spm'))
+        self.target_processor = sentencepiece.SentencePieceProcessor(
+            model_file=os.path.join(self.model_dir, 'target.spm'))
+        self.source_vocabulary = None
+        vocabulary_path = os.path.join(self.model_dir, 'vocab.json')
+        if os.path.isfile(vocabulary_path):
+            try:
+                with open(vocabulary_path, 'r', encoding='utf-8') as handle:
+                    vocabulary_payload = json.load(handle)
+                if (
+                        not isinstance(vocabulary_payload, dict)
+                        or '<unk>' not in vocabulary_payload):
+                    raise ValueError('invalid tokenizer vocabulary')
+                self.source_vocabulary = frozenset(
+                    str(token) for token in vocabulary_payload)
+            except (OSError, TypeError, ValueError) as exc:
+                raise SubtitleError(
+                    'Local translation tokenizer vocabulary is invalid'
+                ) from exc
+        threads = max(1, min(8, (os.cpu_count() or 4) - 1))
+        try:
+            self.translator = ctranslate2.Translator(
+                self.model_dir, device='cpu', compute_type='int8',
+                inter_threads=1, intra_threads=threads)
+        except Exception as exc:
+            raise SubtitleError(
+                f'Local translation failed: {type(exc).__name__}') from exc
+
+    def translate(
+            self, texts: list[str], target_token: Optional[str],
+            cancel_check: Optional[CancelCheck],
+            progress_callback: Optional[TranslationProgressCallback] = None,
+    ) -> list[str]:
         _check_cancel(cancel_check)
         translated: list[str] = []
         # Smaller independent batches keep cancellation responsive without
         # materially reducing CPU throughput for subtitle-sized cues.  The
         # parent also treats each completed batch as watchdog progress.
         batch_size = 16
-        for start in range(0, len(texts), batch_size):
-            _check_cancel(cancel_check)
-            batch = texts[start:start + batch_size]
-            source_tokens = []
-            for text in batch:
-                tokens = source_processor.encode(text, out_type=str)
-                if source_vocabulary is not None:
+        try:
+            for start in range(0, len(texts), batch_size):
+                _check_cancel(cancel_check)
+                batch = texts[start:start + batch_size]
+                source_tokens = []
+                for text in batch:
+                    tokens = self.source_processor.encode(
+                        text, out_type=str)
+                    if self.source_vocabulary is not None:
+                        tokens = [
+                            token if token in self.source_vocabulary
+                            else '<unk>'
+                            for token in tokens
+                        ]
+                    if target_token:
+                        tokens.insert(0, target_token)
+                    # Models converted from Transformers do not add tokenizer
+                    # special tokens automatically.
+                    tokens.append('</s>')
+                    source_tokens.append(tokens)
+                results = self.translator.translate_batch(
+                    source_tokens, beam_size=4, max_batch_size=batch_size,
+                    batch_type='examples', max_decoding_length=160)
+                _check_cancel(cancel_check)
+                if len(results) != len(batch):
+                    raise SubtitleError(
+                        'Local translation model returned the wrong cue count')
+                for result in results:
                     tokens = [
-                        token if token in source_vocabulary else '<unk>'
-                        for token in tokens
+                        token for token in result.hypotheses[0]
+                        if token not in ('<s>', '</s>', '<pad>')
+                        and not re.fullmatch(r'>>[^<>]+<<', token)
                     ]
-                if target_token:
-                    tokens.insert(0, target_token)
-                # Models converted from Transformers do not add tokenizer
-                # special tokens automatically.
-                tokens.append('</s>')
-                source_tokens.append(tokens)
-            results = translator.translate_batch(
-                source_tokens, beam_size=4, max_batch_size=batch_size,
-                batch_type='examples', max_decoding_length=160)
-            _check_cancel(cancel_check)
-            if len(results) != len(batch):
-                raise SubtitleError(
-                    'Local translation model returned the wrong cue count')
-            for result in results:
-                tokens = [
-                    token for token in result.hypotheses[0]
-                    if token not in ('<s>', '</s>', '<pad>')
-                    and not re.fullmatch(r'>>[^<>]+<<', token)
-                ]
-                translated.append(target_processor.decode(tokens).strip())
-            if progress_callback:
-                progress_callback(
-                    min(start + len(batch), len(texts)), len(texts))
-        return translated
-    except SubtitleError:
-        raise
-    except Exception as exc:
-        raise SubtitleError(
-            f'Local translation failed: {type(exc).__name__}') from exc
+                    translated.append(
+                        self.target_processor.decode(tokens).strip())
+                if progress_callback:
+                    progress_callback(
+                        min(start + len(batch), len(texts)), len(texts))
+            return translated
+        except SubtitleError:
+            raise
+        except Exception as exc:
+            raise SubtitleError(
+                f'Local translation failed: {type(exc).__name__}') from exc
 
 
-def _local_translation_worker_entry(
-        request_path: str, result_path: str, progress_path: str) -> None:
-    """Multiprocessing target with a bounded, file-based IPC contract."""
-    try:
-        payload = _load_translation_worker_json(
-            request_path, LOCAL_TRANSLATION_WORKER_MAX_BYTES)
-        model_dir, texts, target_token = (
-            _validate_translation_worker_request(payload))
+def _run_local_model_in_process(
+        model_dir: str, texts: list[str],
+        target_token: Optional[str],
+        cancel_check: Optional[CancelCheck],
+        progress_callback: Optional[TranslationProgressCallback] = None,
+) -> list[str]:
+    """Run CTranslate2 inside a translation worker process."""
+    _check_cancel(cancel_check)
+    runtime = _LocalTranslationRuntime(model_dir)
+    return runtime.translate(
+        texts, target_token, cancel_check, progress_callback)
 
-        def report_progress(completed: int, total: int) -> None:
-            _atomic_write_text(
-                progress_path,
-                json.dumps(
-                    {
-                        'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
-                        'completed': int(completed),
-                        'total': int(total),
-                    },
-                    ensure_ascii=True,
-                    sort_keys=True,
-                    separators=(',', ':'),
-                ) + '\n',
-            )
 
-        translations = _run_local_model_in_process(
-            model_dir, texts, target_token, None, report_progress)
-        result = {
-            'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
-            'ok': True,
-            'translations': translations,
-        }
-    except BaseException as exc:
-        if isinstance(exc, SubtitleError):
-            message = str(exc).strip()
-        else:
-            message = (
-                f'Local translation worker failed: '
-                f'{type(exc).__name__}')
-        if not message or len(message) > 300:
-            message = 'Local translation worker failed'
-        result = {
-            'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
-            'ok': False,
-            'error': message,
-        }
+def _translation_worker_failure_message(exc: BaseException) -> str:
+    if isinstance(exc, SubtitleError):
+        message = str(exc).strip()
+    else:
+        message = (
+            f'Local translation worker failed: '
+            f'{type(exc).__name__}')
+    if not message or len(message) > 300:
+        message = 'Local translation worker failed'
+    return message
+
+
+def _write_translation_worker_result(
+        result_path: str, result: dict) -> None:
     try:
         encoded_result = json.dumps(
             result,
@@ -3643,6 +3626,122 @@ def _local_translation_worker_entry(
     except BaseException:
         # The parent treats a missing or malformed result as a worker failure.
         return
+
+
+def _translation_worker_progress_reporter(progress_path: str):
+    def report_progress(completed: int, total: int) -> None:
+        _atomic_write_text(
+            progress_path,
+            json.dumps(
+                {
+                    'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+                    'completed': int(completed),
+                    'total': int(total),
+                },
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(',', ':'),
+            ) + '\n',
+        )
+    return report_progress
+
+
+def _local_translation_worker_entry(
+        request_path: str, result_path: str, progress_path: str) -> None:
+    """Multiprocessing target with a bounded, file-based IPC contract."""
+    try:
+        payload = _load_translation_worker_json(
+            request_path, LOCAL_TRANSLATION_WORKER_MAX_BYTES)
+        model_dir, texts, target_token = (
+            _validate_translation_worker_request(payload))
+        report_progress = _translation_worker_progress_reporter(progress_path)
+        translations = _run_local_model_in_process(
+            model_dir, texts, target_token, None, report_progress)
+        result = {
+            'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+            'ok': True,
+            'translations': translations,
+        }
+    except BaseException as exc:
+        result = {
+            'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+            'ok': False,
+            'error': _translation_worker_failure_message(exc),
+        }
+    _write_translation_worker_result(result_path, result)
+
+
+def _local_translation_worker_service(
+        request_path: str, result_path: str, progress_path: str,
+        model_dir: str) -> None:
+    """Persistent warm worker that loads one model for many requests."""
+    expected_model_dir = os.path.abspath(model_dir)
+    runtime: Optional[_LocalTranslationRuntime] = None
+    report_progress = _translation_worker_progress_reporter(progress_path)
+    while True:
+        if not os.path.isfile(request_path):
+            time.sleep(0.02)
+            continue
+        try:
+            payload = _load_translation_worker_json(
+                request_path, LOCAL_TRANSLATION_WORKER_MAX_BYTES)
+        except SubtitleError as exc:
+            try:
+                os.remove(request_path)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return
+            _write_translation_worker_result(result_path, {
+                'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+                'ok': False,
+                'error': _translation_worker_failure_message(exc),
+            })
+            continue
+        removed = False
+        for attempt in range(5):
+            try:
+                os.remove(request_path)
+                removed = True
+                break
+            except FileNotFoundError:
+                removed = True
+                break
+            except OSError:
+                if attempt == 4:
+                    break
+                time.sleep(0.01)
+        if not removed:
+            # Leave an unreadable request to the parent's cancel/timeout path
+            # instead of processing it twice.
+            return
+        try:
+            request_model_dir, texts, target_token = (
+                _validate_translation_worker_request(payload))
+            if (
+                    os.path.normcase(request_model_dir)
+                    != os.path.normcase(expected_model_dir)):
+                raise SubtitleError(
+                    'Local translation worker request is invalid')
+            if runtime is None:
+                runtime = _LocalTranslationRuntime(expected_model_dir)
+            translations = runtime.translate(
+                texts, target_token, None, report_progress)
+            result = {
+                'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+                'ok': True,
+                'translations': translations,
+            }
+        except BaseException as exc:
+            # Discard a potentially damaged runtime; the next request reloads
+            # it without paying process startup for ordinary failures.
+            runtime = None
+            result = {
+                'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+                'ok': False,
+                'error': _translation_worker_failure_message(exc),
+            }
+        _write_translation_worker_result(result_path, result)
 
 
 def _translation_worker_progress(
@@ -3735,19 +3834,305 @@ def _validate_translation_worker_result(
     return list(translations)
 
 
+class _TranslationWorkerCrashed(RuntimeError):
+    """Internal marker telling the parent to recycle its warm worker."""
+
+
+class _WarmTranslationWorker:
+    __slots__ = (
+        'model_dir', 'work_dir', 'request_path', 'result_path',
+        'progress_path', 'process',
+    )
+
+    def __init__(
+            self, model_dir: str, work_dir: str, request_path: str,
+            result_path: str, progress_path: str, process) -> None:
+        self.model_dir = model_dir
+        self.work_dir = work_dir
+        self.request_path = request_path
+        self.result_path = result_path
+        self.progress_path = progress_path
+        self.process = process
+
+
+_TRANSLATION_WORKERS_LOCK = threading.Lock()
+_translation_workers: dict[str, _WarmTranslationWorker] = {}
+_LOCAL_TRANSLATION_WORKER_ATTEMPTS = 2
+
+
+def _translation_worker_alive(process) -> bool:
+    try:
+        return bool(process.is_alive())
+    except (AssertionError, OSError, ValueError):
+        return False
+
+
+def _remove_translation_worker_file(path: str) -> None:
+    for attempt in range(5):
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if attempt == 4:
+                raise _TranslationWorkerCrashed(
+                    'Local translation worker data is unavailable') from exc
+            time.sleep(0.01)
+
+
+def _clear_translation_worker_files(worker: _WarmTranslationWorker) -> None:
+    for path in (
+            worker.result_path, worker.progress_path, worker.request_path):
+        _remove_translation_worker_file(path)
+
+
+def _reported_translation_worker_error(path: str) -> bool:
+    try:
+        payload = _load_translation_worker_json(
+            path, LOCAL_TRANSLATION_WORKER_MAX_BYTES)
+    except SubtitleError:
+        return False
+    return (
+        isinstance(payload, dict)
+        and type(payload.get('schema')) is int
+        and payload.get('schema') == LOCAL_TRANSLATION_WORKER_SCHEMA
+        and payload.get('ok') is False
+        and set(payload) == {'schema', 'ok', 'error'}
+        and isinstance(payload.get('error'), str)
+        and bool(payload['error'])
+        and len(payload['error']) <= 300
+    )
+
+
+def _retire_translation_worker(
+        model_dir: str, worker: _WarmTranslationWorker) -> None:
+    if _translation_workers.get(model_dir) is worker:
+        del _translation_workers[model_dir]
+    stopped = _terminate_translation_worker(worker.process)
+    if stopped:
+        try:
+            worker.process.close()
+        except (AttributeError, AssertionError, OSError, ValueError):
+            pass
+        shutil.rmtree(worker.work_dir, ignore_errors=True)
+        return
+    raise SubtitleError('Local translation worker could not be stopped')
+
+
+def _start_warm_translation_worker(model_dir: str) -> _WarmTranslationWorker:
+    work_dir = tempfile.mkdtemp(prefix='uav-translation-worker-')
+    request_path = os.path.join(work_dir, 'request.json')
+    result_path = os.path.join(work_dir, 'result.json')
+    progress_path = os.path.join(work_dir, 'progress.json')
+    process = None
+    started = False
+    worker_stopped = True
+    try:
+        try:
+            context = multiprocessing.get_context('spawn')
+            process = context.Process(
+                target=_local_translation_worker_service,
+                args=(
+                    request_path, result_path, progress_path, model_dir),
+            )
+            try:
+                process.daemon = True
+            except (AttributeError, TypeError, ValueError):
+                pass
+            process.start()
+            started = True
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            started = bool(
+                process is not None
+                and getattr(process, 'pid', None) is not None)
+            raise SubtitleError(
+                'Local translation worker could not start') from exc
+        return _WarmTranslationWorker(
+            model_dir, work_dir, request_path, result_path,
+            progress_path, process)
+    except BaseException:
+        if process is not None and started:
+            worker_stopped = _terminate_translation_worker(process)
+            try:
+                if worker_stopped:
+                    process.close()
+            except (AttributeError, AssertionError, OSError, ValueError):
+                pass
+        if worker_stopped:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        else:
+            raise SubtitleError(
+                'Local translation worker could not be stopped')
+        raise
+
+
+def _finish_translation_worker_job(
+        worker: _WarmTranslationWorker, expected_count: int,
+        progress_callback: Optional[TranslationProgressCallback],
+) -> list[str]:
+    try:
+        translations = _validate_translation_worker_result(
+            worker.result_path, expected_count)
+    except SubtitleError as exc:
+        reported = _reported_translation_worker_error(worker.result_path)
+        _clear_translation_worker_files(worker)
+        if reported:
+            raise
+        raise _TranslationWorkerCrashed(str(exc)) from exc
+    _clear_translation_worker_files(worker)
+    if progress_callback:
+        progress_callback(expected_count, expected_count)
+    return translations
+
+
+def _dispatch_translation_worker_job(
+        worker: _WarmTranslationWorker, texts: list[str],
+        target_token: Optional[str],
+        cancel_check: Optional[CancelCheck],
+        progress_callback: Optional[TranslationProgressCallback],
+) -> list[str]:
+    process = worker.process
+    if not _translation_worker_alive(process):
+        raise _TranslationWorkerCrashed(
+            'Local translation worker exited unexpectedly')
+    request = {
+        'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
+        'model_dir': worker.model_dir,
+        'texts': texts,
+        'target_token': target_token,
+    }
+    encoded = json.dumps(
+        request,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(',', ':'),
+    ) + '\n'
+    if len(encoded.encode('utf-8')) > LOCAL_TRANSLATION_WORKER_MAX_BYTES:
+        raise SubtitleError(
+            'Local translation worker request is too large')
+    for path in (
+            worker.result_path, worker.progress_path, worker.request_path):
+        _remove_translation_worker_file(path)
+    _atomic_write_text(worker.request_path, encoded)
+
+    began_at = time.monotonic()
+    last_activity = began_at
+    next_heartbeat = began_at
+    last_progress: Optional[tuple[int, int]] = None
+    while True:
+        _check_cancel(cancel_check)
+        if os.path.isfile(worker.result_path):
+            return _finish_translation_worker_job(
+                worker, len(texts), progress_callback)
+        if not _translation_worker_alive(process):
+            if os.path.isfile(worker.result_path):
+                continue
+            raise _TranslationWorkerCrashed(
+                'Local translation worker exited unexpectedly')
+        now = time.monotonic()
+        progress = _translation_worker_progress(
+            worker.progress_path, len(texts))
+        if progress is not None and progress != last_progress:
+            last_progress = progress
+            last_activity = now
+            if progress_callback:
+                progress_callback(*progress)
+        if now >= next_heartbeat:
+            if progress_callback:
+                progress_callback(
+                    *(last_progress or (0, len(texts))))
+            next_heartbeat = now + SUBTITLE_PROCESS_HEARTBEAT_SECONDS
+        if (
+                now - began_at
+                > LOCAL_TRANSLATION_WORKER_TIMEOUT_SECONDS):
+            raise SubtitleProcessTimeout(
+                'Local subtitle translation exceeded its time limit')
+        if (
+                now - last_activity
+                > LOCAL_TRANSLATION_WORKER_STALL_TIMEOUT_SECONDS):
+            raise SubtitleProcessTimeout(
+                'Local subtitle translation stopped responding')
+        try:
+            process.join(0.1)
+        except (AssertionError, OSError, ValueError) as exc:
+            raise _TranslationWorkerCrashed(
+                'Local translation worker exited unexpectedly') from exc
+
+
+def _acquire_translation_workers_lock(
+        cancel_check: Optional[CancelCheck]) -> None:
+    while not _TRANSLATION_WORKERS_LOCK.acquire(timeout=0.05):
+        _check_cancel(cancel_check)
+
+
+def _run_local_model_once(
+        model_dir: str, texts: list[str],
+        target_token: Optional[str],
+        cancel_check: Optional[CancelCheck],
+        progress_callback: Optional[TranslationProgressCallback],
+) -> list[str]:
+    worker = _translation_workers.get(model_dir)
+    if worker is not None and not _translation_worker_alive(worker.process):
+        _retire_translation_worker(model_dir, worker)
+        worker = None
+    if worker is None:
+        worker = _start_warm_translation_worker(model_dir)
+        _translation_workers[model_dir] = worker
+    try:
+        return _dispatch_translation_worker_job(
+            worker, texts, target_token, cancel_check, progress_callback)
+    except _TranslationWorkerCrashed:
+        _retire_translation_worker(model_dir, worker)
+        raise
+    except (SubtitleCancelled, SubtitleProcessTimeout):
+        _retire_translation_worker(model_dir, worker)
+        raise
+
+
+def _shutdown_translation_workers() -> None:
+    """Terminate cached warm workers on normal process exit or test teardown."""
+    acquired = _TRANSLATION_WORKERS_LOCK.acquire(timeout=5.0)
+    if not acquired:
+        return
+    try:
+        workers = list(_translation_workers.values())
+        _translation_workers.clear()
+    finally:
+        _TRANSLATION_WORKERS_LOCK.release()
+    for worker in workers:
+        try:
+            process = worker.process
+            stopped = True
+            if process is not None:
+                stopped = _terminate_translation_worker(process)
+                if stopped:
+                    try:
+                        process.close()
+                    except (AttributeError, AssertionError, OSError, ValueError):
+                        pass
+            if stopped:
+                shutil.rmtree(worker.work_dir, ignore_errors=True)
+        except Exception:
+            continue
+
+
+atexit.register(_shutdown_translation_workers)
+
+
 def _run_local_model(
         model_dir: str, texts: list[str],
         target_token: Optional[str],
         cancel_check: Optional[CancelCheck],
         progress_callback: Optional[TranslationProgressCallback] = None,
 ) -> list[str]:
-    """Run one model request in a supervised, disposable child process.
+    """Run one model request in a reusable warm child process.
 
     CTranslate2 retains native allocator reservations after a Translator is
-    destroyed on Windows.  UAV Watcher processes many videos sequentially, so
-    rebuilding translators in the GUI process caused private memory to grow
-    on every video.  The OS now reclaims the complete native runtime when this
-    one-shot worker exits, and the parent can terminate a stalled inference.
+    destroyed on Windows, so the model stays in one supervised child process
+    instead of rebuilding a Translator in the GUI process.  The OS still
+    reclaims the complete native runtime if that worker crashes, times out,
+    or is cancelled; a crashed worker is recycled and retried once.
     """
     _check_cancel(cancel_check)
     model_dir = os.path.abspath(model_dir)
@@ -3760,103 +4145,22 @@ def _run_local_model(
             or target_token not in (None, '>>cmn_Hant<<')):
         raise SubtitleError('Local translation worker request is invalid')
 
-    work_dir = tempfile.mkdtemp(prefix='uav-translation-worker-')
-    request_path = os.path.join(work_dir, 'request.json')
-    result_path = os.path.join(work_dir, 'result.json')
-    progress_path = os.path.join(work_dir, 'progress.json')
-    process = None
-    started = False
-    worker_stopped = True
+    _acquire_translation_workers_lock(cancel_check)
     try:
-        request = {
-            'schema': LOCAL_TRANSLATION_WORKER_SCHEMA,
-            'model_dir': model_dir,
-            'texts': texts,
-            'target_token': target_token,
-        }
-        encoded = json.dumps(
-            request,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(',', ':'),
-        ) + '\n'
-        if len(encoded.encode('utf-8')) > LOCAL_TRANSLATION_WORKER_MAX_BYTES:
-            raise SubtitleError(
-                'Local translation worker request is too large')
-        _atomic_write_text(request_path, encoded)
-
-        try:
-            context = multiprocessing.get_context('spawn')
-            process = context.Process(
-                target=_local_translation_worker_entry,
-                args=(request_path, result_path, progress_path),
-            )
-            process.start()
-            started = True
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            started = bool(
-                process is not None
-                and getattr(process, 'pid', None) is not None)
-            raise SubtitleError(
-                'Local translation worker could not start') from exc
-        began_at = time.monotonic()
-        last_activity = began_at
-        next_heartbeat = began_at
-        last_progress: Optional[tuple[int, int]] = None
-        while process.is_alive():
-            _check_cancel(cancel_check)
-            now = time.monotonic()
-            progress = _translation_worker_progress(
-                progress_path, len(texts))
-            if progress is not None and progress != last_progress:
-                last_progress = progress
-                last_activity = now
-                if progress_callback:
-                    progress_callback(*progress)
-            if now >= next_heartbeat:
-                if progress_callback:
-                    progress_callback(
-                        *(last_progress or (0, len(texts))))
-                next_heartbeat = (
-                    now + SUBTITLE_PROCESS_HEARTBEAT_SECONDS)
-            if (
-                    now - began_at
-                    > LOCAL_TRANSLATION_WORKER_TIMEOUT_SECONDS):
-                raise SubtitleProcessTimeout(
-                    'Local subtitle translation exceeded its time limit')
-            if (
-                    now - last_activity
-                    > LOCAL_TRANSLATION_WORKER_STALL_TIMEOUT_SECONDS):
-                raise SubtitleProcessTimeout(
-                    'Local subtitle translation stopped responding')
-            process.join(0.1)
-
-        process.join()
-        if process.exitcode != 0:
-            raise SubtitleError(
-                'Local translation worker exited unexpectedly')
-        translations = _validate_translation_worker_result(
-            result_path, len(texts))
-        if progress_callback:
-            progress_callback(len(texts), len(texts))
-        return translations
-    finally:
-        if process is not None and started:
-            worker_stopped = _terminate_translation_worker(process)
+        last_message = 'Local translation worker exited unexpectedly'
+        for attempt in range(_LOCAL_TRANSLATION_WORKER_ATTEMPTS):
             try:
-                if worker_stopped:
-                    process.close()
-            except (AttributeError, AssertionError, OSError, ValueError):
-                pass
-        if worker_stopped:
-            shutil.rmtree(work_dir, ignore_errors=True)
-        else:
-            # A still-running child may still be reading its request or
-            # writing progress.  Preserve that IPC directory instead of
-            # racing deletion against the orphan and report a deterministic
-            # failure to the owning subtitle job.
-            raise SubtitleError(
-                'Local translation worker could not be stopped')
+                return _run_local_model_once(
+                    model_dir, texts, target_token, cancel_check,
+                    progress_callback)
+            except _TranslationWorkerCrashed as exc:
+                last_message = str(exc) or last_message
+                if attempt + 1 >= _LOCAL_TRANSLATION_WORKER_ATTEMPTS:
+                    raise SubtitleError(last_message) from None
+                _check_cancel(cancel_check)
+        raise SubtitleError(last_message)
+    finally:
+        _TRANSLATION_WORKERS_LOCK.release()
 
 
 @lru_cache(maxsize=1)

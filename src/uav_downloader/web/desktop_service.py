@@ -498,6 +498,9 @@ class DesktopService:
     def update_install(self) -> dict:
         return self._update_service().install()
 
+    def update_restart(self) -> dict:
+        return self._update_service().restart()
+
     # ── Phone / remote access (LAN + Tailscale PWA) ────────────────
     def _remote_service(self):
         if self._remote is None:

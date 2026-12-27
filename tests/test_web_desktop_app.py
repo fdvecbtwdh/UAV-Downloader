@@ -319,7 +319,7 @@ def test_shell_module_does_not_import_tkinter_in_a_fresh_interpreter():
     assert result.stdout.strip() == 'clean'
 
 
-# ── uav-browser entry point: HTML shell by default, Tk opt-in/fallback ─────
+# ── uav-browser entry point: HTML shell only (Tk frontend retired) ─────────
 import argparse  # noqa: E402
 import runpy  # noqa: E402
 import types  # noqa: E402
@@ -328,12 +328,28 @@ ROOT = Path(__file__).resolve().parents[1]
 ENTRYPOINT = ROOT / 'src' / 'uav_downloader' / 'entrypoints' / 'browse.py'
 
 
-def _run_entrypoint(monkeypatch, namespace, *, web_behavior='ok', ui_env=None):
+def test_desktop_service_does_not_import_tkinter_in_a_fresh_interpreter():
+    if sys.executable is None:
+        pytest.skip('no interpreter available')
+    code = (
+        'import sys; sys.path.insert(0, %r); '
+        "import uav_downloader.web.desktop_service; "
+        "assert 'tkinter' not in sys.modules, 'tkinter imported'; "
+        "assert 'customtkinter' not in sys.modules, 'customtkinter imported'; "
+        "print('clean')"
+    ) % SRC
+    result = subprocess.run(
+        [sys.executable, '-c', code], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'clean'
+
+
+def _run_entrypoint(monkeypatch, namespace, *, web_behavior='ok'):
     import uav_downloader
-    from uav_downloader import apps, cli, core
+    from uav_downloader import cli, core
     from uav_downloader import web as web_pkg
 
-    web_calls, tk_calls = [], []
+    web_calls = []
     defaults = dict(random=False, url='', nogui=False,
                     output='download', max_workers_per_video=None)
     defaults.update(namespace)
@@ -345,9 +361,6 @@ def _run_entrypoint(monkeypatch, namespace, *, web_behavior='ok', ui_env=None):
 
     fake_sites = types.ModuleType('uav_downloader.sites')
     fake_sites.consoles_main = lambda *a: 0
-
-    fake_gui = types.ModuleType('uav_downloader.apps.browse')
-    fake_gui.gui_modern_main = lambda url, dest: tk_calls.append((url, dest))
 
     fake_crashlog = types.ModuleType('uav_downloader.core.crashlog')
     fake_crashlog.install = lambda: None
@@ -364,17 +377,13 @@ def _run_entrypoint(monkeypatch, namespace, *, web_behavior='ok', ui_env=None):
 
     monkeypatch.setitem(sys.modules, 'uav_downloader.cli.args', fake_args)
     monkeypatch.setitem(sys.modules, 'uav_downloader.sites', fake_sites)
-    monkeypatch.setitem(sys.modules, 'uav_downloader.apps.browse', fake_gui)
     monkeypatch.setitem(sys.modules, 'uav_downloader.core.crashlog', fake_crashlog)
     monkeypatch.setitem(sys.modules, 'uav_downloader.web.desktop', fake_web)
     monkeypatch.setattr(cli, 'args', fake_args, raising=False)
     monkeypatch.setattr(uav_downloader, 'sites', fake_sites)
-    monkeypatch.setattr(apps, 'browse', fake_gui, raising=False)
     monkeypatch.setattr(core, 'crashlog', fake_crashlog, raising=False)
     monkeypatch.setattr(web_pkg, 'desktop', fake_web, raising=False)
     monkeypatch.delenv('UAV_BROWSER_UI', raising=False)
-    if ui_env:
-        monkeypatch.setenv('UAV_BROWSER_UI', ui_env)
     for name in (
             'UAV_WHISPER_DIAGNOSTIC_INPUT', 'UAV_WHISPER_DIAGNOSTIC_OUTPUT',
             'UAV_LOCAL_TRANSLATION_DIAGNOSTIC_OUTPUT',
@@ -388,52 +397,41 @@ def _run_entrypoint(monkeypatch, namespace, *, web_behavior='ok', ui_env=None):
 
     with pytest.raises(SystemExit) as caught:
         runpy.run_path(str(ENTRYPOINT), run_name='__main__')
-    return caught.value.code, web_calls, tk_calls
+    return caught.value.code, web_calls
 
 
 def test_browser_entrypoint_defaults_to_web_shell(monkeypatch, tmp_path):
     out = str(tmp_path / 'dl')
-    code, web_calls, tk_calls = _run_entrypoint(
+    code, web_calls = _run_entrypoint(
         monkeypatch,
         {'url': 'https://jable.tv/videos/example/', 'output': out})
     assert code == 0
     assert web_calls == [('https://jable.tv/videos/example/', out, 'auto')]
-    assert tk_calls == []
 
 
-def test_browser_entrypoint_ui_tk_runs_legacy_gui(monkeypatch, tmp_path):
+def test_browser_entrypoint_forwards_mode(monkeypatch, tmp_path):
     out = str(tmp_path / 'dl')
-    code, web_calls, tk_calls = _run_entrypoint(
-        monkeypatch,
-        {'url': 'https://jable.tv/videos/example/', 'output': out, 'ui': 'tk'})
-    assert code == 0
-    assert web_calls == []
-    assert tk_calls == [('https://jable.tv/videos/example/', out)]
-
-
-def test_browser_entrypoint_env_ui_tk_and_mode_forwarding(monkeypatch, tmp_path):
-    out = str(tmp_path / 'dl')
-    code, web_calls, tk_calls = _run_entrypoint(
+    code, web_calls = _run_entrypoint(
         monkeypatch,
         {'url': '', 'output': out, 'mode': 'browser'})
     assert code == 0
     assert web_calls == [('', out, 'browser')]
-    assert tk_calls == []
-
-    code, web_calls, tk_calls = _run_entrypoint(
-        monkeypatch, {'url': 'https://jable.tv/videos/x/', 'output': out},
-        ui_env='tk')
-    assert code == 0
-    assert web_calls == []
-    assert tk_calls == [('https://jable.tv/videos/x/', out)]
 
 
-def test_browser_entrypoint_falls_back_to_tk_when_web_shell_fails(monkeypatch, tmp_path):
+def test_browser_entrypoint_reports_web_shell_failure_without_tk_fallback(
+        monkeypatch, tmp_path, capsys):
     out = str(tmp_path / 'dl')
-    code, web_calls, tk_calls = _run_entrypoint(
+    code, web_calls = _run_entrypoint(
         monkeypatch,
         {'url': 'https://jable.tv/videos/example/', 'output': out},
         web_behavior='error')
-    assert code == 0
+    assert code == 1
     assert len(web_calls) == 1
-    assert tk_calls == [('https://jable.tv/videos/example/', out)]
+    assert 'Web UI unavailable' in capsys.readouterr().err
+
+
+def test_browser_entrypoint_has_no_tk_option():
+    parser = pytest.importorskip('uav_downloader.cli.args').get_parser()
+    assert not any('--ui' in action.option_strings for action in parser._actions)
+    with pytest.raises(SystemExit):
+        parser.parse_args(['--ui', 'tk'])

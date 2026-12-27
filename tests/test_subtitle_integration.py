@@ -61,7 +61,7 @@ def test_both_frozen_entry_points_expose_explicit_translation_diagnostic():
             bootstrap_source)
         assert f'{prefix}_LLM_TRANSLATION_DIAGNOSTIC_OUTPUT' in (
             bootstrap_source)
-    for filename in ('browse.py', 'watch.py'):
+    for filename in ('browse.py',):
         source = (entrypoint_root / filename).read_text(encoding='utf-8')
         assert 'run_translation_diagnostic_if_requested' in source
     assert 'run_local_translation_diagnostic' in bootstrap_source
@@ -124,7 +124,7 @@ def test_llm_diagnostic_exits_both_entry_points_before_gui_import(
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, '__import__', reject_gui_import)
-    for filename in ('browse.py', 'watch.py'):
+    for filename in ('browse.py',):
         output = str(tmp_path / f'{filename}.json')
         monkeypatch.setenv(
             'JABLE_LLM_TRANSLATION_DIAGNOSTIC_OUTPUT', output)

@@ -10,7 +10,7 @@ except ImportError:
     _use_cffi = False
 import threading as _threading
 from uav_downloader.sites.base import *
-from bs4 import BeautifulSoup
+from uav_downloader.sites.htmlparse import make_soup
 from uav_downloader.i18n import sites as site_i18n
 
 
@@ -128,14 +128,17 @@ class JableTVList(SiteUrlList_M3U8):
         divlist = None
         try:
             with _make_scraper() as _scr:
+                validated = {}
                 def _validate(resp):
-                    s = BeautifulSoup(resp.content, 'html.parser')
-                    return bool(s.find('div', id=lambda x: x and x.startswith('list_videos')) or s.find('div', id='site-content'))
+                    s = make_soup(resp.content)
+                    ok = bool(s.find('div', id=lambda x: x and x.startswith('list_videos')) or s.find('div', id='site-content'))
+                    if ok:
+                        validated['soup'] = s
+                    return ok
                 _apply_jable_lang(_scr)
                 htmlfile, host, reason = fetch_with_mirrors(_scr, url, 'jable', _validate, timeout=30)
             if reason == 'ok':
-                content = htmlfile.content
-                soup = BeautifulSoup(content, 'html.parser')
+                soup = validated.get('soup') or make_soup(htmlfile.content)
                 self._soup = soup
                 divlist = soup.find('div', id=lambda x: x and x.startswith('list_videos'))
                 if divlist is None:
@@ -314,15 +317,19 @@ class JableTVBrowser:
                  'url': url, 'count': 0, 'section': True}
                 for name, url in cls.HOMEPAGE_SECTIONS]
         try:
+            validated = {}
             def _validate(resp):
-                s = BeautifulSoup(resp.content, 'html.parser')
-                return bool(s.select('a[href*="/categories/"]'))
+                s = make_soup(resp.content)
+                ok = bool(s.select('a[href*="/categories/"]'))
+                if ok:
+                    validated['soup'] = s
+                return ok
             scr = cls._get_scraper()
             _apply_jable_lang(scr)
             r, host, reason = fetch_with_mirrors(scr, f'{cls._url_root}/categories/', 'jable', _validate, timeout=30)
             if reason != 'ok':
                 return cats
-            soup = BeautifulSoup(r.content, 'html.parser')
+            soup = validated.get('soup') or make_soup(r.content)
             for a in soup.select('a[href*="/categories/"]'):
                 href = a.get('href', '')
                 text = a.get_text(strip=True)
@@ -343,10 +350,14 @@ class JableTVBrowser:
 
     @classmethod
     def fetch_page(cls, url):
+        validated = {}
         def _validate(resp):
-            s = BeautifulSoup(resp.content, 'html.parser')
+            s = make_soup(resp.content)
             dl = s.find('div', id=lambda x: x and x.startswith('list_videos'))
-            return bool(dl and dl.select('div.video-img-box'))
+            ok = bool(dl and dl.select('div.video-img-box'))
+            if ok:
+                validated['soup'] = s
+            return ok
         scr = cls._get_scraper()
         _apply_jable_lang(scr)
         resp, host, reason = fetch_with_mirrors(scr, url, 'jable', _validate)
@@ -355,7 +366,7 @@ class JableTVBrowser:
                 raise MirrorsBlockedError(url)
             return []
         try:
-            soup = BeautifulSoup(resp.content, 'html.parser')
+            soup = validated.get('soup') or make_soup(resp.content)
             divlist = soup.find('div', id=lambda x: x and x.startswith('list_videos'))
             if divlist is None: return []
             cards = divlist.select('div.video-img-box')

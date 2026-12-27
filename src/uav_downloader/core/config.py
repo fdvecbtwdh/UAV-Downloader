@@ -598,6 +598,20 @@ def normalize_speed_limit_mbps(value):
     return max(0.0, min(parsed, MAX_SPEED_LIMIT_MBPS))
 
 
+def parse_bandwidth(value):
+    """Parse a user-entered bandwidth limit (MB/s); invalid input is rejected."""
+    import math
+    try:
+        number = float(str(value).strip())
+    except (ValueError, TypeError):
+        raise ValueError('Enter a finite download limit') from None
+    if not math.isfinite(number) or not 0 <= number <= MAX_SPEED_LIMIT_MBPS:
+        raise ValueError('Download limit is out of range')
+    if 0 < number < 0.01:
+        raise ValueError('Minimum nonzero limit is 0.01 MB/s')
+    return number
+
+
 def get_speed_limit_mbps():
     return normalize_speed_limit_mbps(
         _load_prefs().get('speed_limit_mbps'))

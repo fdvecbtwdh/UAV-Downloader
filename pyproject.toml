@@ -15,11 +15,11 @@ dependencies = [
   "requests>=2.28.0",
   "PySocks>=1.7.1",
   "beautifulsoup4>=4.11.0",
+  "lxml>=5.0",
   "m3u8>=3.0.0",
   "pycryptodome>=3.15.0",
   "cloudscraper>=1.2.68",
   "Pillow>=9.2.0",
-  "customtkinter>=5.2.0",
   "curl_cffi>=0.7.0",
   "imageio-ffmpeg==0.6.0",
   "ctranslate2==4.8.1",
@@ -71,7 +71,6 @@ uav-downloader-cli = "uav_downloader.cli.headless:main"
 [project.gui-scripts]
 uav-browser = "uav_downloader.entrypoints.browse:main"
 uav-browser-web = "uav_downloader.web.desktop:main"
-uav-watcher = "uav_downloader.entrypoints.watch:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

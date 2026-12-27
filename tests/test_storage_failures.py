@@ -316,7 +316,7 @@ def test_start_crawl_preserves_storage_error_across_cancelled_executor_future(
                 job._storage_error = disk_err
             return False
 
-        def map(self, _fn, _tasks, timeout=None):
+        def submit(self, _fn, _task):
             if mode == 'before_cancel_error':
                 job._storage_error = disk_err
                 job._cancel_job = True

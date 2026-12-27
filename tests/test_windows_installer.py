@@ -36,8 +36,9 @@ def test_app_icon_is_valid_and_wired_into_exe_and_installer():
     assert 'icon=' in spec
 
     text = NSIS.read_text(encoding='utf-8')
-    assert '!define MUI_ICON "${__FILEDIR__}\\UAV_Browser.ico"' in text
-    assert '!define MUI_UNICON "${__FILEDIR__}\\UAV_Browser.ico"' in text
+    # NSIS resolves these relative to the script directory (packaging/windows).
+    assert '!define MUI_ICON "UAV_Browser.ico"' in text
+    assert '!define MUI_UNICON "UAV_Browser.ico"' in text
 
 
 def test_installer_is_per_user_writable_for_auto_update():

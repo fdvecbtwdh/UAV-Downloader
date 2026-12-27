@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 from uav_downloader.apps import watch as jable_smalltool
 from uav_downloader.apps.watch_categories import find_target

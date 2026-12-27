@@ -6,13 +6,10 @@ AES-128 encryption, fallback paths and a throttled speed comparison.
 """
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
-from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest

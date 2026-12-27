@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from uav_downloader import metadata
 from uav_downloader.core import crashlog
 from uav_downloader.core import paths
@@ -26,25 +28,14 @@ def test_product_identity_and_release_channels_are_centralized():
     }
 
 
-def test_release_assets_are_uav_first_with_two_transition_aliases():
+def test_release_assets_are_the_onedir_zip_and_retired_channels_are_gone():
     assert metadata.release_asset_candidates("browse") == (
         "UAV_Browser.zip",
     )
-    assert metadata.release_asset_candidates("watch") == (
-        "UAV_Watcher.exe",
-        "ALOS_Watch.exe",
-        "Jable_smalltool.exe",
-    )
-    assert metadata.release_asset_candidates("watch-portable") == (
-        "UAV_Watcher_portable.zip",
-        "ALOS_Watch_portable.zip",
-        "Jable_smalltool_portable.zip",
-    )
-    assert metadata.release_asset_candidates("asr-pack") == (
-        "UAV_reazonspeech_asr_v1.zip",
-        "ALOS_reazonspeech_asr_v1.zip",
-        "Jable_reazonspeech_asr_v1.zip",
-    )
+    for retired in ("watch", "watch-portable", "asr-pack"):
+        with pytest.raises(ValueError):
+            metadata.release_asset_candidates(retired)
+    assert not hasattr(metadata, "APP_DESCRIPTIONS")
 
 
 def test_both_legacy_user_data_trees_migrate_copy_only(tmp_path):

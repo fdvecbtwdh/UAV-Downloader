@@ -117,13 +117,6 @@ def test_limited_segment_reads_chunks_and_closes_response(monkeypatch, tmp_path)
     assert calls == [len(c) for c in chunks] and closed == [True]
 
 
-def test_refresh_labels_cover_every_supported_language():
-    from uav_downloader.i18n.locales import STRINGS, _QUEUE_UI_KEYS
-    for labels in STRINGS.values():
-        assert all(labels.get(key) for key in _QUEUE_UI_KEYS)
-        assert labels['bandwidth_title'] and labels['speed_limit_desc']
-
-
 def test_real_http_segments_share_limit(monkeypatch, tmp_path):
     """Fallback HTTP integration: streamed media, concurrent workers, real timing."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

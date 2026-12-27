@@ -8,7 +8,6 @@ import pytest
 from uav_downloader.apps import browse
 from uav_downloader.core import config
 from uav_downloader.core.storage import StorageWriteError
-from uav_downloader.i18n import locales
 from uav_downloader.sites import base
 from uav_downloader.sites.missav import SiteMissAV, enrich_missav_title
 

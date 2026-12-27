@@ -11,7 +11,6 @@ from urllib.request import Request, urlopen
 import pytest
 
 from uav_downloader import metadata
-from uav_downloader.core import updater
 from uav_downloader.web import desktop as shell
 from uav_downloader.web import desktop_server
 from uav_downloader.web import update as update_module
@@ -63,7 +62,6 @@ def fake_updater(monkeypatch, tmp_path):
         'apply_calls': [],
         'pending': None,
         'clear_calls': 0,
-        'exe_name': 'UAV_Browser.exe',
         'archive_name': 'UAV_Browser.zip',
         'staged': str(tmp_path / 'UAV_Browser.zip'),
         'payload': str(tmp_path / 'payload'),
@@ -80,8 +78,6 @@ def fake_updater(monkeypatch, tmp_path):
     monkeypatch.setattr(
         update_module.updater, 'find_asset_url',
         lambda info, channel='browse': state['asset_url'])
-    monkeypatch.setattr(update_module.updater, 'current_exe_name',
-                        lambda: state['exe_name'])
     monkeypatch.setattr(update_module.updater, 'update_archive_name',
                         lambda: state['archive_name'])
     monkeypatch.setattr(update_module.updater, 'checksum_asset_url',

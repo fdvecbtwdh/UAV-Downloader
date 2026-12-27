@@ -16,10 +16,8 @@ ENTRYPOINT_ROOT = ROOT / 'src' / 'uav_downloader' / 'entrypoints'
 GUI_IMPORT_PREFIXES = {
     'uav_downloader.apps',
     'uav_downloader.i18n',
-    'uav_downloader.legacy',
     'uav_downloader.sites',
     'uav_downloader.ui',
-    'customtkinter',
     'tkinter',
 }
 

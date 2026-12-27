@@ -106,11 +106,9 @@ def test_llm_diagnostic_exits_both_entry_points_before_gui_import(
     gui_prefixes = {
         'uav_downloader.apps',
         'uav_downloader.i18n',
-        'uav_downloader.legacy',
-        'uav_downloader.sites',
+            'uav_downloader.sites',
         'uav_downloader.ui',
-        'customtkinter',
-        'tkinter',
+            'tkinter',
     }
 
     def reject_gui_import(name, *args, **kwargs):

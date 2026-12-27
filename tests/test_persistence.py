@@ -24,20 +24,8 @@ def _m3u8_stub():
     return mod
 
 
-def _customtkinter_stub():
-    mod = types.ModuleType('customtkinter')
-
-    class CTk:
-        pass
-
-    mod.CTk = CTk
-    mod.CTkLabel = CTk
-    return mod
-
-
 _stub_runtime_dependency('cloudscraper', _cloudscraper_stub)
 _stub_runtime_dependency('m3u8', _m3u8_stub)
-_stub_runtime_dependency('customtkinter', _customtkinter_stub)
 
 from uav_downloader.core import config
 from uav_downloader.apps import browse as gui_modern

@@ -1,12 +1,9 @@
 """Issue #45: subtitle legacy local video files that predate AI subtitles."""
 
-import csv
 import sys
 import threading
 import time
 import types
-
-import pytest
 
 
 def _stub_runtime_dependency(name, factory=None):
@@ -28,20 +25,8 @@ def _m3u8_stub():
     return mod
 
 
-def _customtkinter_stub():
-    mod = types.ModuleType('customtkinter')
-
-    class CTk:
-        pass
-
-    mod.CTk = CTk
-    mod.CTkLabel = CTk
-    return mod
-
-
 _stub_runtime_dependency('cloudscraper', _cloudscraper_stub)
 _stub_runtime_dependency('m3u8', _m3u8_stub)
-_stub_runtime_dependency('customtkinter', _customtkinter_stub)
 
 from uav_downloader.apps import browse as gui_modern
 from uav_downloader.apps.browse import DownloadManager

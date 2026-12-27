@@ -5,7 +5,7 @@ import types
 from pathlib import Path
 
 import uav_downloader
-from uav_downloader import apps, cli, core
+from uav_downloader import cli, core
 from uav_downloader.cli import args as cli_args
 import pytest
 
@@ -67,21 +67,15 @@ def test_nogui_entrypoint_imports_downloader_and_forwards_output(
         lambda url, output, max_workers=None:
         calls.append((url, output, max_workers)))
 
-    fake_gui = types.ModuleType('uav_downloader.apps.browse')
-    fake_gui.gui_modern_main = lambda *_args: None
-
     fake_crashlog = types.ModuleType('uav_downloader.core.crashlog')
     fake_crashlog.install = lambda: None
 
     monkeypatch.setitem(sys.modules, 'uav_downloader.cli.args', fake_args)
     monkeypatch.setitem(sys.modules, 'uav_downloader.sites', fake_downloader)
     monkeypatch.setitem(
-        sys.modules, 'uav_downloader.apps.browse', fake_gui)
-    monkeypatch.setitem(
         sys.modules, 'uav_downloader.core.crashlog', fake_crashlog)
     monkeypatch.setattr(cli, 'args', fake_args)
     monkeypatch.setattr(uav_downloader, 'sites', fake_downloader)
-    monkeypatch.setattr(apps, 'browse', fake_gui)
     monkeypatch.setattr(core, 'crashlog', fake_crashlog, raising=False)
     monkeypatch.delenv('JABLE_WHISPER_DIAGNOSTIC_INPUT', raising=False)
     monkeypatch.delenv('JABLE_WHISPER_DIAGNOSTIC_OUTPUT', raising=False)
@@ -124,20 +118,15 @@ def test_nogui_entrypoint_propagates_download_failure_exit_code(
 
     fake_downloader = types.ModuleType('uav_downloader.sites')
     fake_downloader.consoles_main = lambda *_args: 2
-    fake_gui = types.ModuleType('uav_downloader.apps.browse')
-    fake_gui.gui_modern_main = lambda *_args: None
     fake_crashlog = types.ModuleType('uav_downloader.core.crashlog')
     fake_crashlog.install = lambda: None
 
     monkeypatch.setitem(sys.modules, 'uav_downloader.cli.args', fake_args)
     monkeypatch.setitem(sys.modules, 'uav_downloader.sites', fake_downloader)
     monkeypatch.setitem(
-        sys.modules, 'uav_downloader.apps.browse', fake_gui)
-    monkeypatch.setitem(
         sys.modules, 'uav_downloader.core.crashlog', fake_crashlog)
     monkeypatch.setattr(cli, 'args', fake_args)
     monkeypatch.setattr(uav_downloader, 'sites', fake_downloader)
-    monkeypatch.setattr(apps, 'browse', fake_gui)
     monkeypatch.setattr(core, 'crashlog', fake_crashlog, raising=False)
 
     with pytest.raises(SystemExit) as caught:

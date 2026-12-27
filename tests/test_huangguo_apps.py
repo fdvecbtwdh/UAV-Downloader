@@ -1,5 +1,4 @@
 """Offline Browser/Watcher integration for numbered public drama episodes."""
-from types import SimpleNamespace
 from concurrent.futures import CancelledError
 
 import pytest

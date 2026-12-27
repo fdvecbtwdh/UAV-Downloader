@@ -12,7 +12,6 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from uav_downloader.core import config
 from uav_downloader.web import desktop as shell
 from uav_downloader.web import desktop_server
 from uav_downloader.web import pwa

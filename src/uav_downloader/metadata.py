@@ -19,32 +19,12 @@ APP_DISPLAY_NAMES = {
     "headless": "UAV Downloader CLI",
 }
 
-APP_DESCRIPTIONS = {
-    "browse": "Interactive multi-site AV/JAV downloader",
-    "watch": "Unattended scheduled auto-downloader",
-    "headless": "Docker and command-line downloader",
-}
-
 _RELEASE_ASSETS = {
     # The desktop app ships as a PyInstaller onedir folder packaged in a zip
     # (UAV_Browser.exe + _internal/). The auto-updater downloads that zip.
+    # The retired separate Watcher channels are gone; unknown channels raise.
     "browse": (
         "UAV_Browser.zip",
-    ),
-    "watch": (
-        "UAV_Watcher.exe",
-        "ALOS_Watch.exe",
-        "Jable_smalltool.exe",
-    ),
-    "watch-portable": (
-        "UAV_Watcher_portable.zip",
-        "ALOS_Watch_portable.zip",
-        "Jable_smalltool_portable.zip",
-    ),
-    "asr-pack": (
-        "UAV_reazonspeech_asr_v1.zip",
-        "ALOS_reazonspeech_asr_v1.zip",
-        "Jable_reazonspeech_asr_v1.zip",
     ),
 }
 

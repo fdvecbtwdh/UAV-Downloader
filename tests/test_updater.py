@@ -14,7 +14,7 @@ def test_real_encoded_update_checks_compressed_not_decoded_length(monkeypatch, t
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    body = b'MZ' + b'abcd' * 750_001
+    body = b'PK\x03\x04' + b'abcd' * 250_000
     wire = gzip.compress(body)
     requested_encodings = []
 
@@ -38,7 +38,7 @@ def test_real_encoded_update_checks_compressed_not_decoded_length(monkeypatch, t
     monkeypatch.setattr(updater, '_session', lambda: session)
     monkeypatch.setattr(updater.config, 'proxy_request_kwargs', lambda: {})
     try:
-        dest = tmp_path / 'fixture.exe'
+        dest = tmp_path / 'fixture.zip'
         assert updater.download_asset(f'http://127.0.0.1:{server.server_port}/asset', str(dest))
         assert dest.read_bytes() == body
         assert requested_encodings == ['identity']
@@ -140,30 +140,30 @@ def test_check_latest_skips_unreachable_candidate(monkeypatch):
 
 
 def test_download_asset_rejects_too_small(monkeypatch, tmp_path):
-    _patch_session(monkeypatch, _FakeResp(chunks=[b'MZ' + b'\x00' * 100]))
-    dest = str(tmp_path / 'out.exe')
+    _patch_session(monkeypatch, _FakeResp(chunks=[b'PK\x03\x04' + b'\x00' * 100]))
+    dest = str(tmp_path / 'out.zip')
     assert updater.download_asset('http://x/app.exe', dest) is False
     assert not (tmp_path / 'out.exe').exists()
 
 
-def test_download_asset_rejects_non_mz(monkeypatch, tmp_path):
-    _patch_session(monkeypatch, _FakeResp(chunks=[b'XX' + b'\x00' * 3_000_001]))
-    dest = str(tmp_path / 'out.exe')
+def test_download_asset_rejects_non_zip(monkeypatch, tmp_path):
+    _patch_session(monkeypatch, _FakeResp(chunks=[b'XX' + b'\x00' * 1_000_001]))
+    dest = str(tmp_path / 'out.zip')
     assert updater.download_asset('http://x/app.exe', dest) is False
-    assert not (tmp_path / 'out.exe').exists()
-    assert not (tmp_path / 'out.exe.part').exists()
+    assert not (tmp_path / 'out.zip').exists()
+    assert not (tmp_path / 'out.zip.part').exists()
 
 
 @pytest.mark.parametrize('encoding,declared,wire,valid', [
-    ('identity', 3_100_000, None, False),
+    ('identity', 1_100_000, None, False),
     ('identity', 0, None, False),
-    ('identity', 3_000_003, None, True),
+    ('identity', 1_000_004, None, True),
     ('gzip', 4_000, 4_000, True),
     ('gzip', 4_000, 3_000, False),
 ])
 def test_update_checks_wire_length_and_preserves_previous_file(
         monkeypatch, tmp_path, encoding, declared, wire, valid):
-    payload = b'MZ' + b'x' * 3_000_001
+    payload = b'PK\x03\x04' + b'x' * 1_000_000
     response = _FakeResp(chunks=[payload], headers={
         'content-length': str(declared), 'content-encoding': encoding,
     })
@@ -171,28 +171,28 @@ def test_update_checks_wire_length_and_preserves_previous_file(
         response.raw = io.BytesIO()
         response.raw.seek(wire)
     _patch_session(monkeypatch, response)
-    dest = tmp_path / 'update.exe'
+    dest = tmp_path / 'update.zip'
     dest.write_bytes(b'previous')
     progress = []
-    assert updater.download_asset('https://example.invalid/update.exe', str(dest),
+    assert updater.download_asset('https://example.invalid/update.zip', str(dest),
                                   lambda *args: progress.append(args)) is valid
     assert dest.read_bytes() == (payload if valid else b'previous')
-    assert not (tmp_path / 'update.exe.part').exists()
+    assert not (tmp_path / 'update.zip.part').exists()
     if valid and encoding != 'identity':
         assert progress[-1] == (len(payload), 0)
 
 
 def test_download_asset_accepts_valid(monkeypatch, tmp_path):
-    _patch_session(monkeypatch, _FakeResp(chunks=[b'MZ' + b'\x00' * 3_000_001]))
-    dest = str(tmp_path / 'out.exe')
-    assert updater.download_asset('http://x/app.exe', dest) is True
-    assert (tmp_path / 'out.exe').exists()
+    _patch_session(monkeypatch, _FakeResp(chunks=[b'PK\x03\x04' + b'\x00' * 1_000_000]))
+    dest = str(tmp_path / 'out.zip')
+    assert updater.download_asset('http://x/app.zip', dest) is True
+    assert (tmp_path / 'out.zip').exists()
 
 
 def test_download_asset_rejects_http_error(monkeypatch, tmp_path):
     _patch_session(monkeypatch, _FakeResp(status=404, chunks=[b'']))
-    dest = str(tmp_path / 'out.exe')
-    assert updater.download_asset('http://x/app.exe', dest) is False
+    dest = str(tmp_path / 'out.zip')
+    assert updater.download_asset('http://x/app.zip', dest) is False
 
 
 @pytest.mark.parametrize('tag,expected', [
@@ -278,8 +278,8 @@ def test_check_latest_exposes_auto_build_metadata(monkeypatch):
         'body': 'release notes',
         'assets': [
             {
-                'name': 'UAV_Browser.exe',
-                'browser_download_url': 'https://example.invalid/uav.exe',
+                'name': 'UAV_Browser.zip',
+                'browser_download_url': 'https://example.invalid/uav.zip',
             },
             {
                 'name': 'UAV_SHA256SUMS.txt',
@@ -300,6 +300,7 @@ def test_check_latest_exposes_auto_build_metadata(monkeypatch):
     assert info['published_at'] == '2026-12-21T10:00:00Z'
     assert info['build'] == 22
     assert info['assets']['UAV_SHA256SUMS.txt'].endswith('/UAV_SHA256SUMS.txt')
+    assert info['assets']['UAV_Browser.zip'] == 'https://example.invalid/uav.zip'
 
 
 def test_checksum_asset_url_finds_checksum_file():
@@ -338,7 +339,7 @@ def test_fetch_expected_sha256_reads_matching_asset(monkeypatch):
     digest = 'a' * 64
     other = 'B' * 64
     sums = (
-        f'{digest} *UAV_Browser.exe\n'
+        f'{digest} *UAV_Browser.zip\n'
         f'{other}  other.exe\n'
         f'{"c" * 64}  UPPER.exe\n'
     ).encode('utf-8')
@@ -349,25 +350,25 @@ def test_fetch_expected_sha256_reads_matching_asset(monkeypatch):
             'UAV_SHA256SUMS.txt': 'https://example.invalid/UAV_SHA256SUMS.txt',
         },
     }
-    assert updater.fetch_expected_sha256(info, 'UAV_Browser.exe') == digest
+    assert updater.fetch_expected_sha256(info, 'UAV_Browser.zip') == digest
     assert updater.fetch_expected_sha256(info, 'other.exe') == other.lower()
     assert updater.fetch_expected_sha256(info, 'UPPER.exe') == 'c' * 64
 
 
 def test_fetch_expected_sha256_accepts_text_only_response(monkeypatch):
     digest = 'd' * 64
-    resp = _ShaResp(200, content=None, text=f'{digest}  UAV_Browser.exe\n')
+    resp = _ShaResp(200, content=None, text=f'{digest}  UAV_Browser.zip\n')
     _patch_sha_session(monkeypatch, resp)
     info = {
         'assets': {
             'UAV_SHA256SUMS.txt': 'https://example.invalid/UAV_SHA256SUMS.txt',
         },
     }
-    assert updater.fetch_expected_sha256(info, 'UAV_Browser.exe') == digest
+    assert updater.fetch_expected_sha256(info, 'UAV_Browser.zip') == digest
 
 
 def test_fetch_expected_sha256_rejects_wrong_or_missing_entries(monkeypatch):
-    sums = f'{"e" * 64}  UAV_Browser.exe\nbad-hash  other.exe\n'.encode()
+    sums = f'{"e" * 64}  UAV_Browser.zip\nbad-hash  other.exe\n'.encode()
     info = {
         'assets': {
             'UAV_SHA256SUMS.txt': 'https://example.invalid/UAV_SHA256SUMS.txt',
@@ -376,8 +377,8 @@ def test_fetch_expected_sha256_rejects_wrong_or_missing_entries(monkeypatch):
     _patch_sha_session(monkeypatch, _ShaResp(200, content=sums))
     assert updater.fetch_expected_sha256(info, 'missing.exe') == ''
     assert updater.fetch_expected_sha256(info, 'other.exe') == ''
-    assert updater.fetch_expected_sha256({'assets': {}}, 'UAV_Browser.exe') == ''
-    assert updater.fetch_expected_sha256(info, '../UAV_Browser.exe') == ''
+    assert updater.fetch_expected_sha256({'assets': {}}, 'UAV_Browser.zip') == ''
+    assert updater.fetch_expected_sha256(info, '../UAV_Browser.zip') == ''
     assert updater.fetch_expected_sha256(info, 'a\\b.exe') == ''
     assert updater.fetch_expected_sha256(info, 'bad\nname') == ''
 
@@ -389,40 +390,40 @@ def test_fetch_expected_sha256_rejects_bad_status_and_oversize(monkeypatch):
         },
     }
     _patch_sha_session(monkeypatch, _ShaResp(404, content=b''))
-    assert updater.fetch_expected_sha256(info, 'UAV_Browser.exe') == ''
-    oversize = (b'0' * 64 + b'  UAV_Browser.exe\n') * 10000
+    assert updater.fetch_expected_sha256(info, 'UAV_Browser.zip') == ''
+    oversize = (b'0' * 64 + b'  UAV_Browser.zip\n') * 10000
     _patch_sha_session(monkeypatch, _ShaResp(200, content=oversize))
-    assert updater.fetch_expected_sha256(info, 'UAV_Browser.exe') == ''
+    assert updater.fetch_expected_sha256(info, 'UAV_Browser.zip') == ''
 
 
 def test_download_asset_verifies_expected_sha256(monkeypatch, tmp_path):
-    payload = b'MZ' + b'\x01' * 3_000_001
+    payload = b'PK\x03\x04' + b'\x01' * 1_000_000
     good = hashlib.sha256(payload).hexdigest()
     _patch_session(monkeypatch, _FakeResp(chunks=[payload]))
-    dest = tmp_path / 'update.exe'
+    dest = tmp_path / 'update.zip'
     dest.write_bytes(b'previous')
     assert updater.download_asset(
-        'https://example.invalid/update.exe', str(dest),
+        'https://example.invalid/update.zip', str(dest),
         expected_sha256=good.upper()) is True
     assert dest.read_bytes() == payload
-    assert not (tmp_path / 'update.exe.part').exists()
+    assert not (tmp_path / 'update.zip.part').exists()
 
 
 def test_download_asset_rejects_expected_sha256_mismatch(monkeypatch, tmp_path):
-    payload = b'MZ' + b'\x02' * 3_000_001
+    payload = b'PK\x03\x04' + b'\x02' * 1_000_000
     _patch_session(monkeypatch, _FakeResp(chunks=[payload]))
-    dest = tmp_path / 'update.exe'
+    dest = tmp_path / 'update.zip'
     dest.write_bytes(b'previous')
     assert updater.download_asset(
-        'https://example.invalid/update.exe', str(dest),
+        'https://example.invalid/update.zip', str(dest),
         expected_sha256='0' * 64) is False
     assert dest.read_bytes() == b'previous'
-    assert not (tmp_path / 'update.exe.part').exists()
+    assert not (tmp_path / 'update.zip.part').exists()
     assert updater.download_asset(
-        'https://example.invalid/update.exe', str(dest),
+        'https://example.invalid/update.zip', str(dest),
         expected_sha256='not-a-valid-hash') is False
     assert dest.read_bytes() == b'previous'
-    assert not (tmp_path / 'update.exe.part').exists()
+    assert not (tmp_path / 'update.zip.part').exists()
 
 
 def _install_frozen_paths(monkeypatch, tmp_path):

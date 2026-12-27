@@ -38,8 +38,8 @@ API_CANDIDATES = (
 APP_EXE_NAME = 'UAV_Browser.exe'
 PAYLOAD_DIR_NAME = 'payload'
 PENDING_MARKER_NAME = 'pending_update.json'
-MIN_EXE_UPDATE_BYTES = 3_000_000
 MIN_ZIP_UPDATE_BYTES = 1_000_000
+_ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')
 _MAX_ARCHIVE_ENTRIES = 20_000
 _MAX_ARCHIVE_UNCOMPRESSED = 2 * 1024 * 1024 * 1024
 
@@ -369,6 +369,11 @@ def clear_pending_update():
 
 
 def download_asset(url, dest_path, progress_cb=None, timeout=60, expected_sha256=None):
+    """Download the ``UAV_Browser.zip`` update archive with validation.
+
+    The partial file is removed on any failure and the previous file at
+    ``dest_path`` is preserved until a complete, verified zip replaces it.
+    """
     part_path = dest_path + '.part'
     verify_sha = None
     if expected_sha256:
@@ -377,8 +382,6 @@ def download_asset(url, dest_path, progress_cb=None, timeout=60, expected_sha256
             _remove_quiet(part_path)
             return False
         verify_sha = candidate
-    is_zip = str(dest_path).lower().endswith('.zip')
-    min_bytes = MIN_ZIP_UPDATE_BYTES if is_zip else MIN_EXE_UPDATE_BYTES
     _remove_quiet(part_path)
     try:
         with _session() as s, s.get(
@@ -412,16 +415,12 @@ def download_asset(url, dest_path, progress_cb=None, timeout=60, expected_sha256
                     _remove_quiet(part_path)
                     return False
 
-        if os.path.getsize(part_path) < min_bytes:
+        if os.path.getsize(part_path) < MIN_ZIP_UPDATE_BYTES:
             _remove_quiet(part_path)
             return False
         with open(part_path, 'rb') as f:
             header = f.read(4)
-        if is_zip:
-            if header not in (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08'):
-                _remove_quiet(part_path)
-                return False
-        elif header[:2] != b'MZ':
+        if header not in _ZIP_MAGIC:
             _remove_quiet(part_path)
             return False
         if verify_sha is not None:
@@ -565,10 +564,6 @@ def pending_update():
         return data
     except Exception:
         return None
-
-
-def _bat_quote(path):
-    return '"' + str(path).replace('"', '""').replace('%', '%%') + '"'
 
 
 def _ps_quote(value):

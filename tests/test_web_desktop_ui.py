@@ -154,10 +154,12 @@ def test_js_uses_contract_endpoints():
         '/api/downloads/import_file', '/api/downloads/local_subtitles',
         '/api/cf', '/api/cf/get', '/api/cf/save', '/api/cf/clear',
         '/api/speedtest', '/api/open_url', '/api/downloads/retry_all',
-        '/api/library', '/api/library/covers', '/api/library/cover', '/api/library/open',
+        '/api/library', '/api/library/covers', '/api/library/cover',
+        '/api/library/watch_info', '/api/library/watch_for_url',
         '/api/history', '/api/history/add', '/api/history/clear',
         '/api/watch/info', '/api/filters', '/api/browse', '/api/explore',
         '/api/update/state', '/api/update/check', '/api/update/install',
+        '/api/update/restart',
         '/api/remote/state', '/api/remote/config',
         '/artplayer.js',
         '/api/watcher/catalog', '/api/watcher/state', '/api/watcher/config',
@@ -236,7 +238,7 @@ def test_library_tab_wiring():
         'function loadLibraryCover(',
         'api("/api/library", {})',
         'api("/api/library/covers", {})',
-        'api("/api/library/open", {name: item.name})',
+        'openWatch("", {libraryName: item.name})',
         '"/api/library/cover"',
         'item.has_cover',
         't("libraryPlay")',
@@ -254,6 +256,45 @@ def test_library_tab_wiring():
     assert '$("libSearch").addEventListener("input"' in JS
     assert '$("libRefresh").addEventListener("click"' in JS
     assert 'hasBridge("open_folder")' in JS
+
+
+def test_library_watch_uses_in_app_artplayer_with_subtitles():
+    assert 'id="watchSubtitleRow"' in HTML
+    assert 'id="watchSubtitle"' in HTML
+    for needle in (
+        'function watchSubtitleLabel(lang)',
+        'function defaultWatchSubtitleLang(subs)',
+        'function renderWatchSubtitles(data)',
+        'function watchSubtitleTrack(lang)',
+        'function watchSubtitleOption()',
+        'function disableArtSubtitle(art)',
+        'function applyWatchSubtitle(lang)',
+        'function playDownloadUrl(url)',
+        'subtitle: subtitleOption',
+        'subtitleOffset: Boolean(subtitleOption.url)',
+        'api("/api/library/watch_info", {name: localName})',
+        'api("/api/library/watch_for_url", {url})',
+        '"/api/library/cover"',
+        'state.watchSubtitleLang',
+        't("subtitleNone")',
+        't("subtitleZh")',
+        't("subtitleEn")',
+        't("subtitleJa")',
+        'art.subtitle.switch(track.url, {',
+        '$("watchSubtitle").addEventListener("change"',
+        'ref.play = el("button", "dl-folder dl-play", t("libraryPlay"))',
+        'playDownloadUrl(ref.item && ref.item.url)',
+        'state.watchLocal = Boolean(localName)',
+        '$("watchOpenSource").hidden = Boolean(localName)',
+    ):
+        assert needle in JS, needle
+    # Local playback uses the same Artplayer options as the online watch page.
+    for needle in (
+        'pip: true', 'playbackRate: true', 'fullscreen: true',
+        'fullscreenWeb: true', 'hotkey: true', 'autoOrientation: true',
+        'setupWatchLongPressSpeed(art)', 'setupWatchSeekPreview(art, source)',
+    ):
+        assert needle in JS, needle
 
 
 def test_legacy_download_features_wired():

@@ -180,6 +180,10 @@ HTML = r'''<!doctype html>
 <label for="watchSource" data-i18n="watchSourceLabel">Source</label>
 <select id="watchSource"></select>
 </div>
+<div id="watchSubtitleRow" class="watch-source-row" hidden>
+<label for="watchSubtitle" data-i18n="subtitleLabel">Subtitle</label>
+<select id="watchSubtitle"></select>
+</div>
 </div>
 <div class="watch-info">
 <h1 id="watchTitle" class="watch-title"></h1>
@@ -1002,7 +1006,7 @@ const I18N = {
     "libraryLoading": "Loading library…", "libraryCoversWorking": "Downloading missing covers…",
     "librarySummary": "{n} video(s)", "libraryMissingCovers": "{n} missing cover(s)",
     "libraryCoversSummary": "Covers updated: {downloaded} downloaded, {failed} failed",
-    "libraryNoMatch": "No videos match the search.", "libraryPlay": "Play",
+    "libraryNoMatch": "No videos match the search.", "libraryPlay": "Play", "libraryNotFound": "No matching local video was found.",
     "libraryShowing": "Showing {shown} of {total}",
     "lowTrafficMode": "Low-traffic mode", "watch": "▶ Watch",
     "clashHeading": "Clash node test", "clashModeLabel": "Controller mode", "clashModeAuto": "Auto",
@@ -1153,7 +1157,7 @@ const I18N = {
     "libraryLoading": "正在读取库存…", "libraryCoversWorking": "正在补全封面…",
     "librarySummary": "共 {n} 个视频", "libraryMissingCovers": "缺 {n} 张封面",
     "libraryCoversSummary": "封面补全完成：下载 {downloaded} 张，失败 {failed} 张",
-    "libraryNoMatch": "没有符合条件的视频。", "libraryPlay": "播放",
+    "libraryNoMatch": "没有符合条件的视频。", "libraryPlay": "播放", "libraryNotFound": "未找到对应的本地视频文件。",
     "libraryShowing": "显示 {shown} / 共 {total}",
     "lowTrafficMode": "低流量模式", "watch": "▶ 观看",
     "clashHeading": "Clash 节点测试", "clashModeLabel": "控制器方式", "clashModeAuto": "自动",
@@ -1375,6 +1379,9 @@ const state = {
   uiModeBusy: false,
   watch: null,
   watchBusy: false,
+  watchLocal: false,
+  watchSubtitles: [],
+  watchSubtitleLang: null,
   watchSeq: 0,
   watchPlaySeq: 0,
   watchArt: null,
@@ -1818,7 +1825,7 @@ function createDownloadRow(item) {
   root.setAttribute("aria-busy", "false");
   const ref = {
     root, item, title: null, meta: null, progressWrap: null, progress: null, percent: null,
-    transfer: null, error: null, errorHint: null, folder: null, primary: null, remove: null, busy: false, category: "",
+    transfer: null, error: null, errorHint: null, folder: null, play: null, primary: null, remove: null, busy: false, category: "",
     primaryAction: "", showProgress: false, lastProgress: null, lastText: Object.create(null)
   };
   if (typeof item.thumbnail === "string" && item.thumbnail) {
@@ -1847,17 +1854,23 @@ function createDownloadRow(item) {
   ref.folder = el("button", "dl-folder", t("openShort"));
   ref.folder.type = "button";
   ref.folder.hidden = true;
+  ref.play = el("button", "dl-folder dl-play", t("libraryPlay"));
+  ref.play.type = "button";
+  ref.play.hidden = true;
   ref.primary = el("button", "dl-primary");
   ref.primary.type = "button";
   ref.primary.hidden = true;
   ref.remove = el("button", "dl-remove", t("remove"));
   ref.remove.type = "button";
-  actions.append(ref.folder, ref.primary, ref.remove);
+  actions.append(ref.folder, ref.play, ref.primary, ref.remove);
   main.append(ref.title, ref.meta, ref.progressWrap, ref.transfer, ref.error, ref.errorHint, actions);
   root.append(main);
   ref.folder.addEventListener("click", () => {
     const dest = ref.item && typeof ref.item.dest === "string" ? ref.item.dest : "";
     if (dest && hasBridge("open_folder")) openFolderPath(dest);
+  });
+  ref.play.addEventListener("click", () => {
+    playDownloadUrl(ref.item && ref.item.url);
   });
   ref.primary.addEventListener("click", () => {
     if (!ref.item || ref.busy) return;
@@ -1886,6 +1899,7 @@ function setRowBusy(ref, busy) {
   ref.root.setAttribute("aria-busy", busy ? "true" : "false");
   ref.primary.disabled = busy;
   ref.folder.disabled = busy;
+  if (ref.play) ref.play.disabled = busy;
   ref.remove.disabled = busy;
 }
 
@@ -1928,6 +1942,8 @@ function patchDownloadRow(ref, item) {
   const errorHint = errorText ? statusHint(errorText) : "";
   patchText(ref, "errorHint", ref.errorHint, errorHint);
   if (ref.errorHint.hidden !== !errorHint) ref.errorHint.hidden = !errorHint;
+  const playable = category === "done" && !item.local;
+  if (ref.play) ref.play.hidden = !playable;
   const action = typeof item.primary_action === "string" ? item.primary_action : "";
   const visibleAction = action && ACTION_KEYS[action] ? action : "";
   if (ref.primaryAction !== visibleAction) {
@@ -1986,6 +2002,18 @@ async function runDownloadAction(url, action, ref) {
   }
 }
 
+async function playDownloadUrl(url) {
+  if (typeof url !== "string" || !url) return;
+  try {
+    const data = await api("/api/library/watch_for_url", {url});
+    if (data && typeof data.name === "string" && data.name) {
+      await openWatch("", {libraryName: data.name, preloaded: data});
+    }
+  } catch (error) {
+    if (!error.auth) setDownloadsStatus({raw: t("libraryNotFound")});
+  }
+}
+
 function updatePagerUI() {
   $("pageLabel").textContent = t("pageN", {n: state.page || 1});
   const loading = Boolean(state.pageLoading);
@@ -2027,9 +2055,13 @@ function updateDynamicI18n() {
   if (state.filters) renderBrowseFilters();
   if (state.exploreVisible && state.exploreData) renderExplore(state.exploreData, state.site);
   syncWatchDescToggle();
+  if (state.watch && Array.isArray(state.watch.subtitles) && state.watch.subtitles.length) {
+    renderWatchSubtitles(state.watch);
+  }
   for (const ref of state.rows.values()) {
     if (!ref.item) continue;
     if (ref.primaryAction) ref.primary.textContent = actionLabel(ref.primaryAction);
+    if (ref.play) ref.play.textContent = t("libraryPlay");
     ref.remove.textContent = t("remove");
     ref.folder.textContent = t("openShort");
     ref.lastText.folder = t("openShort");
@@ -3289,19 +3321,9 @@ function buildLibraryCard(item) {
   folderBtn.hidden = !hasBridge("open_folder");
   actions.append(playBtn, folderBtn);
   root.append(thumb.box, title, meta, actions);
-  playBtn.addEventListener("click", async () => {
+  playBtn.addEventListener("click", () => {
     if (playBtn.disabled) return;
-    playBtn.disabled = true;
-    try {
-      await api("/api/library/open", {name: item.name});
-    } catch (error) {
-      if (!error.auth) {
-        state.libStatus = {raw: error.message};
-        renderLibraryStatus();
-      }
-    } finally {
-      playBtn.disabled = false;
-    }
+    openWatch("", {libraryName: item.name});
   });
   folderBtn.addEventListener("click", () => {
     try {
@@ -4712,11 +4734,109 @@ function fillWatchTerms(container, values, className) {
   return hasTerms;
 }
 
+function watchSubtitleLabel(lang) {
+  if (lang === "zh-TW") return t("subtitleZh");
+  if (lang === "en") return t("subtitleEn");
+  if (lang === "ja") return t("subtitleJa");
+  return String(lang || "");
+}
+
+function defaultWatchSubtitleLang(subs) {
+  const langs = (subs || []).map(s => s && s.lang).filter(l => typeof l === "string");
+  if (!langs.length) return "";
+  const pref = state.prefs && typeof state.prefs.subtitle === "string" ? state.prefs.subtitle : "";
+  const prefLang = pref === "zh" ? "zh-TW" : (pref === "en" ? "en" : (pref === "ja" ? "ja" : ""));
+  const ui = String(state.lang || "").toLowerCase();
+  const uiOrder = ui.startsWith("zh")
+    ? ["zh-TW", "en", "ja"]
+    : (ui.startsWith("ja") ? ["ja", "en", "zh-TW"] : ["en", "zh-TW", "ja"]);
+  const order = prefLang ? [prefLang].concat(uiOrder) : uiOrder;
+  for (const lang of order) if (langs.includes(lang)) return lang;
+  return ["zh-TW", "en", "ja"].find(l => langs.includes(l)) || langs[0];
+}
+
+function renderWatchSubtitles(data) {
+  const select = $("watchSubtitle");
+  const row = $("watchSubtitleRow");
+  if (!select || !row) return;
+  const raw = Array.isArray(data && data.subtitles) ? data.subtitles : [];
+  const order = ["zh-TW", "en", "ja"];
+  const subs = raw
+    .filter(s => s && typeof s.lang === "string" && typeof s.url === "string" && s.url)
+    .sort((a, b) => order.indexOf(a.lang) - order.indexOf(b.lang));
+  state.watchSubtitles = subs;
+  const frag = document.createDocumentFragment();
+  const off = el("option", "", t("subtitleNone"));
+  off.value = "";
+  frag.append(off);
+  for (const sub of subs) {
+    const option = el("option", "", watchSubtitleLabel(sub.lang));
+    option.value = sub.lang;
+    frag.append(option);
+  }
+  select.replaceChildren(frag);
+  const langs = subs.map(s => s.lang);
+  if (state.watchSubtitleLang === null || state.watchSubtitleLang === undefined
+      || (state.watchSubtitleLang !== "" && !langs.includes(state.watchSubtitleLang))) {
+    state.watchSubtitleLang = defaultWatchSubtitleLang(subs);
+  }
+  select.value = state.watchSubtitleLang || "";
+  row.hidden = !subs.length;
+}
+
+function watchSubtitleTrack(lang) {
+  const subs = state.watch && Array.isArray(state.watch.subtitles) ? state.watch.subtitles : [];
+  return subs.find(s => s && s.lang === lang && typeof s.url === "string" && s.url) || null;
+}
+
+function watchSubtitleOption() {
+  const track = watchSubtitleTrack(state.watchSubtitleLang);
+  if (!track) return {url: ""};
+  return {
+    url: track.url,
+    name: watchSubtitleLabel(track.lang),
+    type: track.type || "srt",
+    encoding: "utf-8"
+  };
+}
+
+function disableArtSubtitle(art) {
+  try {
+    const video = art && art.video;
+    if (video && video.textTracks) {
+      for (const track of video.textTracks) {
+        try { track.mode = "disabled"; } catch (_error) {}
+      }
+    }
+  } catch (_error) {}
+  try {
+    const node = art && art.template && art.template.$subtitle;
+    if (node) node.replaceChildren();
+  } catch (_error) {}
+}
+
+function applyWatchSubtitle(lang) {
+  const art = state.watchArt;
+  if (!art || !art.subtitle) return;
+  const track = watchSubtitleTrack(lang);
+  if (!track) { disableArtSubtitle(art); return; }
+  try {
+    const pending = art.subtitle.switch(track.url, {
+      name: watchSubtitleLabel(track.lang),
+      type: track.type || "srt",
+      encoding: "utf-8"
+    });
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch (_error) {}
+}
+
 function renderWatch(data) {
   const item = data && typeof data === "object" ? data : {};
   setText($("watchTitle"), String(item.title || item.url || ""));
   const metaParts = [];
   if (item.site) metaParts.push(String(item.site));
+  if (item.local && item.resolution) metaParts.push(String(item.resolution));
+  if (item.local && Number(item.size) > 0) metaParts.push(formatLibSize(Number(item.size)));
   if (item.date) metaParts.push(t("watchDate", {date: item.date}));
   if (item.duration) metaParts.push(t("watchDuration", {duration: item.duration}));
   if (item.views) metaParts.push(t("watchViews", {n: item.views}));
@@ -4760,6 +4880,7 @@ function renderWatch(data) {
   $("watchSourceRow").hidden = true;
   renderWatchRelated(item);
   renderWatchUploader(item);
+  renderWatchSubtitles(item);
 }
 
 function renderWatchRelated(data) {
@@ -5313,6 +5434,7 @@ async function playWatchSource(index) {
     url: item.url,
     default: idx === i
   })) : [];
+  const subtitleOption = watchSubtitleOption();
   const options = {
     container: $("watchPlayer"),
     url: source.url,
@@ -5339,6 +5461,8 @@ async function playWatchSource(index) {
     airplay: false,
     loop: false,
     quality: qualities,
+    subtitle: subtitleOption,
+    subtitleOffset: Boolean(subtitleOption.url),
     customType: {
       m3u8: function (video, url, art) {
         if (window.Hls && typeof window.Hls.isSupported === "function" && window.Hls.isSupported()) {
@@ -5384,14 +5508,19 @@ async function playWatchSource(index) {
 }
 
 async function openWatch(url, meta) {
-  if (typeof url !== "string" || !url) return;
+  const localName = meta && typeof meta.libraryName === "string" ? meta.libraryName : "";
+  const preloaded = meta && meta.preloaded && typeof meta.preloaded === "object" ? meta.preloaded : null;
+  if (!localName && (typeof url !== "string" || !url)) return;
   const seq = ++state.watchSeq;
   state.watchBusy = true;
+  state.watchLocal = Boolean(localName);
   showWatchView();
   stopWatchPlayback();
   renderStatus($("watchStatus"), {key: "loading"});
   state.watch = null;
   state.watchSite = "";
+  state.watchSubtitles = [];
+  state.watchSubtitleLang = null;
   setText($("watchTitle"), "");
   setText($("watchMeta"), "");
   setText($("watchUploader"), "");
@@ -5407,6 +5536,8 @@ async function openWatch(url, meta) {
   $("watchDescPanel").classList.remove("expanded");
   $("watchSource").replaceChildren();
   $("watchSourceRow").hidden = true;
+  $("watchSubtitle").replaceChildren();
+  $("watchSubtitleRow").hidden = true;
   $("watchRelated").replaceChildren();
   $("watchRelatedSection").hidden = true;
   $("watchUploaderList").replaceChildren();
@@ -5415,15 +5546,42 @@ async function openWatch(url, meta) {
   setWatchUploaderExpanded(false);
   $("watchUploaderSection").hidden = true;
   state.watchUploaderExpanded = null;
+  $("watchOpenSource").hidden = Boolean(localName);
+  $("watchDownload").hidden = Boolean(localName);
   $("watchOpenSource").disabled = true;
   $("watchDownload").disabled = true;
   try {
-    const data = await api("/api/watch/info", {url});
+    let data;
+    if (preloaded) data = preloaded;
+    else if (localName) data = await api("/api/library/watch_info", {name: localName});
+    else data = await api("/api/watch/info", {url});
     if (seq !== state.watchSeq) return;
     state.watch = data;
     state.watchSite = typeof data.site === "string" ? data.site : "";
     renderWatch(data);
-    if (typeof data.cover === "string" && data.cover) {
+    if (data.local) {
+      if (data.has_local_cover) {
+        try {
+          const response = await fetch("/api/library/cover", {
+            method: "POST", cache: "no-store", credentials: "omit",
+            headers: {"Authorization": "Bearer " + state.token, "Content-Type": "application/json"},
+            body: JSON.stringify({name: data.name})
+          });
+          if (response.status === 401) {
+            authFailure();
+            return;
+          } else if (response.ok && seq === state.watchSeq) {
+            const blob = await response.blob();
+            if (seq === state.watchSeq && blob && blob.size) {
+              if (state.watchCoverUrl) URL.revokeObjectURL(state.watchCoverUrl);
+              state.watchCoverUrl = URL.createObjectURL(blob);
+            }
+          }
+        } catch (_error) {
+          // The cover is optional; keep the player usable if it fails.
+        }
+      }
+    } else if (typeof data.cover === "string" && data.cover) {
       try {
         const response = await fetch("/api/thumb", {
           method: "POST", cache: "no-store", credentials: "omit",
@@ -5445,8 +5603,10 @@ async function openWatch(url, meta) {
       }
     }
     if (seq !== state.watchSeq) return;
-    $("watchOpenSource").disabled = false;
-    $("watchDownload").disabled = false;
+    if (!data.local) {
+      $("watchOpenSource").disabled = false;
+      $("watchDownload").disabled = false;
+    }
     const sources = Array.isArray(data.sources) ? data.sources : [];
     if (!sources.length) {
       renderStatus($("watchStatus"), {key: "watchNoSource"});
@@ -5455,9 +5615,11 @@ async function openWatch(url, meta) {
       await playWatchSource(0);
     }
     if (seq !== state.watchSeq) return;
-    const video = (meta && meta.video) || {url: data.url || url, title: data.title || "", thumbnail: data.cover || "", duration: data.duration || ""};
-    const site = (meta && typeof meta.site === "string" && meta.site) || data.site || "";
-    recordHistory(video, site);
+    if (!data.local) {
+      const video = (meta && meta.video) || {url: data.url || url, title: data.title || "", thumbnail: data.cover || "", duration: data.duration || ""};
+      const site = (meta && typeof meta.site === "string" && meta.site) || data.site || "";
+      recordHistory(video, site);
+    }
   } catch (error) {
     if (seq !== state.watchSeq || error.auth) return;
     renderStatus($("watchStatus"), {raw: error.message});
@@ -5998,6 +6160,9 @@ function switchTab(name) {
     stopWatchPlayback();
     $("viewWatch").hidden = true;
     state.watch = null;
+    state.watchLocal = false;
+    state.watchSubtitles = [];
+    state.watchSubtitleLang = null;
   }
   setFilterSheet(false);
   if (name !== "downloads") clearPollTimer();
@@ -6111,7 +6276,7 @@ function bindEvents() {
   $("histClear").addEventListener("click", handleHistoryClear);
   $("watchBack").addEventListener("click", () => { switchTab(state.tab); });
   $("watchOpenSource").addEventListener("click", async () => {
-    if (!state.watch || !state.watch.url) return;
+    if (!state.watch || state.watch.local || !state.watch.url) return;
     try {
       await api("/api/open_url", {url: state.watch.url});
     } catch (error) {
@@ -6119,7 +6284,7 @@ function bindEvents() {
     }
   });
   $("watchDownload").addEventListener("click", async () => {
-    if (!state.watch || !state.watch.url) return;
+    if (!state.watch || state.watch.local || !state.watch.url) return;
     try {
       const data = await api("/api/downloads/add", {urls: [state.watch.url]});
       if (data.message) renderStatus($("watchStatus"), {raw: data.message});
@@ -6130,6 +6295,10 @@ function bindEvents() {
   });
   $("watchSource").addEventListener("change", () => {
     playWatchSource(Number($("watchSource").value) || 0);
+  });
+  $("watchSubtitle").addEventListener("change", () => {
+    state.watchSubtitleLang = $("watchSubtitle").value;
+    applyWatchSubtitle(state.watchSubtitleLang);
   });
   $("watchDescToggle").addEventListener("click", () => {
     const panel = $("watchDescPanel");

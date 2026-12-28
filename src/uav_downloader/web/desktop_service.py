@@ -561,6 +561,64 @@ class DesktopService:
     def open_library_video(self, name) -> dict:
         return {'opened': bool(library_module.open_video(self.dest, name))}
 
+    def _library_watch_payload(self, name) -> dict:
+        info = library_module.video_details(
+            self.dest, name, self._manager.get_items(),
+            library_module.index_path())
+        subtitle_entries = [
+            {'lang': lang, 'path': path}
+            for lang, path in info['subtitles'].items()
+        ]
+        try:
+            media = self._watch.local_watch(info['path'], subtitle_entries)
+        except watch_module.MediaNotFound:
+            raise KeyError(name) from None
+        resolution = str(info.get('resolution') or '')
+        height = None
+        match = re.match(r'(\d{3,4})', resolution)
+        if match:
+            height = int(match.group(1))
+            if len(media.get('sources') or []) == 1:
+                media['sources'][0]['height'] = height
+        return {
+            'local': True,
+            'name': info['name'],
+            'title': info['title'] or info['stem'],
+            'site': info.get('site') or '',
+            'resolution': resolution,
+            'size': int(info.get('size') or 0),
+            'url': info.get('url') or '',
+            'date': '',
+            'duration': '',
+            'views': '',
+            'uploader': '',
+            'likes': '',
+            'description': '',
+            'genres': [],
+            'tags': [],
+            'related': [],
+            'uploader_videos': {},
+            'has_local_cover': bool(info.get('has_cover')),
+            'sources': media['sources'],
+            'subtitles': media['subtitles'],
+        }
+
+    def library_watch_info(self, name) -> dict:
+        if not isinstance(name, str):
+            raise ValueError('Invalid library name')
+        return self._library_watch_payload(name)
+
+    def library_watch_for_url(self, url) -> dict:
+        if (not isinstance(url, str) or not url or len(url) > 2048
+                or _CONTROL_RE.search(url)):
+            raise ValueError('Invalid URL')
+        name = library_module.find_video_for_url(
+            self.dest, url, self._manager.get_items(),
+            library_module.index_path())
+        if not name:
+            raise KeyError(url)
+        return self._library_watch_payload(name)
+
     # ── Watch history ────────────────────────────────────────────────
     def _history_path(self) -> str:
         try:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import threading
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -890,3 +891,122 @@ def test_fetch_thumbnail_cache_flag_controls_pil_cache(monkeypatch):
     assert cached_a is cached_b
     assert len(session.calls) == 3
     assert 'https://img.example/b.jpg' in browse_module._thumb_cache
+
+
+# ── in-app ArtPlayer playback for library items ─────────────────────
+
+def _media_get(base, path, headers=None):
+    req = Request(base + path, headers=headers or {}, method='GET')
+    try:
+        response = urlopen(req, timeout=4)
+    except HTTPError as exc:
+        response = exc
+    with response:
+        return response.status, response.headers, response.read()
+
+
+def test_library_watch_streams_local_video_and_subtitles(tmp_path, server_factory):
+    dest = tmp_path / 'dl'
+    dest.mkdir()
+    video = b'0123456789abcdef'
+    write_video(dest, 'sample.mp4', video)
+    srt = '1\n00:00:00,000 --> 00:00:01,000\n{sub}\n'
+    (dest / 'sample.ja.srt').write_text(srt.format(sub='ja'), encoding='utf-8')
+    (dest / 'sample.en.srt').write_text(srt.format(sub='en'), encoding='utf-8')
+    (dest / 'sample.zh-TW.srt').write_text(srt.format(sub='zh'), encoding='utf-8')
+    (dest / 'sample.jpg').write_bytes(jpeg_bytes())
+    item = make_item(url='https://hanime1.me/watch?v=needs', name='sample',
+                     site='Hanime1', resolution='1080p')
+    service = DesktopService(
+        dest=str(dest), csv_path=str(tmp_path / 'q.csv'),
+        manager=FakeManager([item]))
+    base = server_factory(service)
+
+    status, _headers, body = http_request(
+        base, '/api/library/watch_info', {'name': 'sample.mp4'})
+    assert status == 200
+    data = json_payload(body)
+    assert data['local'] is True and data['name'] == 'sample.mp4'
+    assert data['title'] == 'sample' and data['site'] == 'Hanime1'
+    assert data['resolution'] == '1080p' and data['size'] == len(video)
+    assert data['has_local_cover'] is True
+    assert data['url'] == 'https://hanime1.me/watch?v=needs'
+    assert data['related'] == [] and data['genres'] == [] and data['tags'] == []
+    assert len(data['sources']) == 1
+    source = data['sources'][0]
+    assert source['kind'] == 'mp4' and source['height'] == 1080
+    assert re.fullmatch(
+        r'/media/[A-Za-z0-9_-]{8,48}/[A-Za-z0-9_-]{8,64}', source['url'])
+    subs = {entry['lang']: entry for entry in data['subtitles']}
+    assert set(subs) == {'ja', 'en', 'zh-TW'}
+    assert all(entry['type'] == 'srt' for entry in subs.values())
+
+    status, headers, body = _media_get(base, source['url'])
+    assert status == 200 and body == video
+    assert headers['Content-Type'] == 'video/mp4'
+    assert headers['Accept-Ranges'] == 'bytes'
+    assert headers['Content-Length'] == str(len(video))
+
+    status, headers, body = _media_get(
+        base, source['url'], {'Range': 'bytes=2-5'})
+    assert status == 206 and body == b'2345'
+    assert headers['Content-Range'] == f'bytes 2-5/{len(video)}'
+    assert headers['Content-Length'] == '4'
+
+    status, headers, body = _media_get(
+        base, source['url'], {'Range': 'bytes=-4'})
+    assert status == 206 and body == video[-4:]
+    assert headers['Content-Range'] == f'bytes 12-15/{len(video)}'
+
+    status, headers, body = _media_get(
+        base, source['url'], {'Range': 'bytes=1-'})
+    assert status == 206 and body == video[1:]
+
+    status, headers, _body = _media_get(
+        base, source['url'], {'Range': 'bytes=99-'})
+    assert status == 416
+    assert headers['Content-Range'] == f'bytes */{len(video)}'
+
+    status, headers, body = _media_get(base, subs['zh-TW']['url'])
+    assert status == 200 and body.decode('utf-8').replace('\r\n', '\n').endswith('zh\n')
+    assert headers['Content-Type'].startswith('application/x-subrip')
+
+    assert http_request(
+        base, '/api/library/watch_info', {'name': '../x.mp4'})[0] == 400
+    assert http_request(
+        base, '/api/library/watch_info', {'name': 'notes.txt'})[0] == 400
+    assert http_request(
+        base, '/api/library/watch_info', {'name': 'missing.mp4'})[0] == 404
+    assert http_request(
+        base, '/api/library/watch_info', {'name': 'sample.mp4', 'extra': 1})[0] == 400
+    assert http_request(
+        base, '/api/library/watch_info', {'name': 'sample.mp4'}, auth=False)[0] == 401
+
+    status, _headers, body = http_request(
+        base, '/api/library/watch_for_url', {'url': 'https://hanime1.me/watch?v=needs'})
+    assert status == 200 and json_payload(body)['name'] == 'sample.mp4'
+    assert http_request(
+        base, '/api/library/watch_for_url',
+        {'url': 'https://hanime1.me/watch?v=other'})[0] == 404
+    assert http_request(
+        base, '/api/library/watch_for_url', {'url': 'bad\nurl'})[0] == 400
+    assert http_request(
+        base, '/api/library/watch_for_url', {'url': 'https://hanime1.me/watch?v=needs'},
+        auth=False)[0] == 401
+
+
+def test_library_watch_handles_video_without_subtitles(tmp_path, server_factory):
+    dest = tmp_path / 'dl'
+    dest.mkdir()
+    write_video(dest, 'bare.mp4', b'bare-video')
+    service = DesktopService(
+        dest=str(dest), csv_path=str(tmp_path / 'q.csv'),
+        manager=FakeManager([]))
+    base = server_factory(service)
+    status, _headers, body = http_request(
+        base, '/api/library/watch_info', {'name': 'bare.mp4'})
+    assert status == 200
+    data = json_payload(body)
+    assert data['subtitles'] == []
+    assert data['sources'][0]['url'].startswith('/media/')
+    assert data['has_local_cover'] is False

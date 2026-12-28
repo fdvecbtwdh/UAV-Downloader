@@ -178,6 +178,12 @@ def make_server(service, token, host='127.0.0.1', port=0, allowed_hosts=None,
         '/api/library/open': (
             {'name'}, {'name'}, 0,
             lambda data: service.open_library_video(data['name'])),
+        '/api/library/watch_info': (
+            {'name'}, {'name'}, 0,
+            lambda data: service.library_watch_info(data['name'])),
+        '/api/library/watch_for_url': (
+            {'url'}, {'url'}, 0,
+            lambda data: service.library_watch_for_url(data['url'])),
         '/api/clash/status': (set(), set(), 0,
                               lambda data: service.clash_status()),
         '/api/clash/test': (set(), set(), 0,

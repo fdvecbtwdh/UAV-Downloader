@@ -25,6 +25,7 @@ VIDEO_EXTENSIONS = (
 COVER_SUFFIX = '.jpg'
 INDEX_FILENAME = 'library_index.json'
 MAX_COVER_BYTES = 12 * 1024 * 1024
+MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 COVER_WORKERS = 4
 
@@ -492,6 +493,99 @@ def _validate_name(name) -> str:
     return name
 
 
+def _resolve_video(root: str, name: str) -> str:
+    name = _validate_name(name)
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in VIDEO_EXTENSIONS:
+        raise ValueError('Unsupported video file')
+    root_abs = _abs_root(root)
+    path = os.path.abspath(os.path.join(root_abs, name))
+    if os.path.islink(path):
+        raise ValueError('Links are not opened from the library')
+    if not os.path.isfile(path):
+        raise KeyError(name)
+    return path
+
+
+def subtitle_files(root: str, name: str) -> dict:
+    """Return ``{lang: absolute_path}`` for safe sidecar SRT subtitles."""
+    _validate_name(name)
+    root_abs = _abs_root(root)
+    stem = os.path.splitext(name)[0]
+    found = {}
+    for lang, suffix in _SUBTITLE_SUFFIXES:
+        path = os.path.join(root_abs, stem + suffix)
+        try:
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            if os.path.getsize(path) > MAX_SUBTITLE_BYTES:
+                continue
+        except OSError:
+            continue
+        found[lang] = os.path.abspath(path)
+    return found
+
+
+def video_details(root: str, name: str, queue_items,
+                  index_file: str | None = None) -> dict:
+    """Resolve one library video with metadata and sidecar subtitles."""
+    path = _resolve_video(root, name)
+    root_abs = _abs_root(root)
+    index_file = index_file or index_path()
+    stem = os.path.splitext(name)[0]
+    saved = {}
+    try:
+        index_data = _load_index(index_file)
+        roots = index_data.get('roots') if isinstance(index_data, dict) else None
+        root_entry = roots.get(os.path.normcase(root_abs)) if isinstance(roots, dict) else None
+        entries = root_entry.get('entries') if isinstance(root_entry, dict) else None
+        if isinstance(entries, dict) and isinstance(entries.get(name), dict):
+            saved = entries[name]
+    except Exception:
+        saved = {}
+    candidates = _build_candidates(queue_items)
+    matched = _match_queue_candidate(_normalize(stem), candidates)
+    meta = _merge_metadata(matched, saved, stem)
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    cover_name = stem + COVER_SUFFIX
+    cover_path = os.path.join(root_abs, cover_name)
+    try:
+        has_cover = (
+            not os.path.islink(cover_path)
+            and os.path.isfile(cover_path)
+            and os.path.getsize(cover_path) > 0)
+    except OSError:
+        has_cover = False
+    return {
+        'name': name,
+        'path': path,
+        'stem': stem,
+        'title': meta['title'],
+        'site': meta['site'],
+        'resolution': meta['resolution'],
+        'url': meta['url'],
+        'size': size,
+        'cover': cover_name if has_cover else '',
+        'has_cover': bool(has_cover),
+        'subtitles': subtitle_files(root, name),
+    }
+
+
+def find_video_for_url(root: str, url: str, queue_items,
+                       index_file: str | None = None) -> str:
+    """Return the library file name matched to a download-queue URL."""
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        return ''
+    payload = scan_library(root, queue_items, index_file)
+    for item in payload.get('items') or []:
+        if isinstance(item, dict) and item.get('url') == url:
+            return str(item.get('name') or '')
+    return ''
+
+
 def cover_file(root: str, name: str) -> bytes | None:
     name = _validate_name(name)
     root_abs = _abs_root(root)
@@ -518,16 +612,7 @@ def _default_opener(path: str) -> None:
 
 
 def open_video(root: str, name: str, *, opener=None) -> bool:
-    name = _validate_name(name)
-    ext = os.path.splitext(name)[1].lower()
-    if ext not in VIDEO_EXTENSIONS:
-        raise ValueError('Unsupported video file')
-    root_abs = _abs_root(root)
-    path = os.path.abspath(os.path.join(root_abs, name))
-    if os.path.islink(path):
-        raise ValueError('Links are not opened from the library')
-    if not os.path.isfile(path):
-        raise KeyError(name)
+    path = _resolve_video(root, name)
     try:
         (opener or _default_opener)(path)
     except Exception as exc:
@@ -538,6 +623,8 @@ def open_video(root: str, name: str, *, opener=None) -> bool:
 __all__ = [
     'VIDEO_EXTENSIONS', 'COVER_SUFFIX', 'INDEX_FILENAME',
     'MAX_COVER_BYTES', 'MAX_ENTRIES', 'COVER_WORKERS',
+    'MAX_SUBTITLE_BYTES',
     'index_path', 'scan_library', 'fetch_missing_covers',
-    'cover_file', 'open_video',
+    'cover_file', 'open_video', 'subtitle_files', 'video_details',
+    'find_video_for_url',
 ]

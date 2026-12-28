@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import collections
 import html
+import os
 import re
 import secrets
 import threading
@@ -80,6 +81,17 @@ _MEDIA_CACHE_ENTRY_MAX = 8 * 1024 * 1024
 _MEDIA_CACHE_MAX_ENTRIES = 512
 _MEDIA_POOL_CONNECTIONS = 8
 _MEDIA_POOL_MAXSIZE = 24
+_LOCAL_MAX_SUBTITLE = 16 * 1024 * 1024
+_LOCAL_MIME_BY_EXT = {
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.mov': 'video/quicktime',
+    '.webm': 'video/webm',
+    '.mkv': 'video/x-matroska',
+    '.ts': 'video/mp2t',
+    '.avi': 'video/x-msvideo',
+    '.srt': 'application/x-subrip; charset=utf-8',
+}
 
 # Matches URI="..." / URI='...' attributes in HLS tags (EXT-X-KEY, EXT-X-MAP,
 # EXT-X-MEDIA, EXT-X-I-FRAME-STREAM-INF, ...).
@@ -1078,6 +1090,106 @@ class _MediaSession:
         return f'/media/{self.sid}/{token}'
 
 
+class _LocalMediaSession:
+    """Per-library-item token registry for local video + subtitle files."""
+
+    def __init__(self, sid):
+        self.sid = sid
+        self.tokens = collections.OrderedDict()
+        self._lock = threading.Lock()
+
+    def register(self, path, *, kind='mp4', content_type='', name=''):
+        with self._lock:
+            token = secrets.token_urlsafe(18)
+            while token in self.tokens:
+                token = secrets.token_urlsafe(18)
+            self.tokens[token] = {
+                'local': True,
+                'path': path,
+                'kind': kind,
+                'content_type': content_type,
+                'name': name,
+            }
+            while len(self.tokens) > _MAX_TOKENS_PER_SESSION:
+                self.tokens.popitem(last=False)
+            return token
+
+    def resolve(self, token):
+        with self._lock:
+            return self.tokens.get(token)
+
+    def path_for(self, token):
+        return f'/media/{self.sid}/{token}'
+
+
+def _local_content_type(path):
+    ext = os.path.splitext(str(path or ''))[1].lower()
+    return _LOCAL_MIME_BY_EXT.get(ext, 'application/octet-stream')
+
+
+def _local_media_response(record, range_header):
+    """Serve a registered local file with HTTP Range support (video seek)."""
+    path = str(record.get('path') or '')
+    if not path or os.path.islink(path) or not os.path.isfile(path):
+        raise MediaNotFound('Local file is unavailable')
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        raise MediaNotFound('Local file is unavailable') from None
+    content_type = record.get('content_type') or _local_content_type(path)
+    headers = {
+        'Content-Type': content_type,
+        'Accept-Ranges': 'bytes',
+    }
+    start, end = 0, size - 1
+    status = 200
+    raw = range_header if isinstance(range_header, str) else ''
+    if len(raw) > 64 or '\r' in raw or '\n' in raw:
+        raw = ''
+    if raw.startswith('bytes=') and ',' not in raw:
+        match = re.fullmatch(r'bytes=(\d*)-(\d*)', raw.strip())
+        if match and (match.group(1) or match.group(2)):
+            if match.group(1) == '':
+                suffix = int(match.group(2))
+                if suffix > 0:
+                    start = max(0, size - suffix)
+                    end = size - 1
+                else:
+                    start = size
+            else:
+                start = int(match.group(1))
+                end = int(match.group(2)) if match.group(2) else size - 1
+                if end >= size:
+                    end = size - 1
+            if size == 0 or start >= size or end < start:
+                headers['Content-Range'] = f'bytes */{size}'
+                headers['Content-Length'] = '0'
+                return MediaResponse(416, headers, iter(()))
+            status = 206
+            headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+    if size == 0:
+        headers['Content-Length'] = '0'
+        return MediaResponse(200, headers, iter(()))
+    length = end - start + 1
+    headers['Content-Length'] = str(length)
+    try:
+        handle = open(path, 'rb')
+        handle.seek(start)
+    except OSError:
+        raise MediaNotFound('Local file is unavailable') from None
+
+    def _chunks():
+        remaining = length
+        while remaining > 0:
+            block = handle.read(min(256 * 1024, remaining))
+            if not block:
+                break
+            remaining -= len(block)
+            yield block
+
+    return MediaResponse(status, headers, _chunks(), close=handle.close)
+
+
 def rewrite_playlist(text, base_url, register):
     """Rewrite every segment/key/init/variant URI to a relayed token path."""
     is_master = '#EXT-X-STREAM-INF' in text
@@ -1418,6 +1530,57 @@ class WatchService:
         meta['sources'] = sources_payload
         return meta
 
+    # ── local library playback ────────────────────────────────────────
+    def local_watch(self, video_path, subtitles=None):
+        """Register a local video and its sidecar subtitles for playback.
+
+        Returns ``{'sources': [...], 'subtitles': [...]}`` in the same shape
+        as the remote watch page, using tokenised ``/media/<sid>/<token>``
+        URLs so the browser can stream with Range support.
+        """
+        if not isinstance(video_path, str) or not os.path.isfile(video_path):
+            raise MediaNotFound('Local video is unavailable')
+        sid = secrets.token_urlsafe(12)
+        session = _LocalMediaSession(sid)
+        token = session.register(
+            video_path, kind='mp4',
+            content_type=_local_content_type(video_path))
+        sources = [{
+            'label': 'Local',
+            'url': session.path_for(token),
+            'kind': 'mp4',
+            'height': None,
+        }]
+        subtitle_payload = []
+        for entry in subtitles or ():
+            if not isinstance(entry, dict):
+                continue
+            lang = str(entry.get('lang') or '')
+            path = entry.get('path')
+            if lang not in ('ja', 'en', 'zh-TW'):
+                continue
+            if not isinstance(path, str) or os.path.islink(path):
+                continue
+            try:
+                if not os.path.isfile(path):
+                    continue
+                if os.path.getsize(path) > _LOCAL_MAX_SUBTITLE:
+                    continue
+            except OSError:
+                continue
+            stoken = session.register(
+                path, kind='subtitle',
+                content_type='application/x-subrip; charset=utf-8',
+                name=lang)
+            subtitle_payload.append({
+                'lang': lang,
+                'label': lang,
+                'url': session.path_for(stoken),
+                'type': 'srt',
+            })
+        self._store_session(session)
+        return {'sources': sources, 'subtitles': subtitle_payload}
+
     # ── media relay ───────────────────────────────────────────────────
     def media_get(self, sid, token, range_header=''):
         if (not isinstance(sid, str) or not isinstance(token, str)
@@ -1430,6 +1593,8 @@ class WatchService:
         record = session.resolve(token)
         if record is None:
             raise MediaNotFound('Unknown media token')
+        if record.get('local'):
+            return _local_media_response(record, range_header)
         raw_range = range_header if isinstance(range_header, str) else ''
         effective_range = ''
         if (raw_range and record.get('kind') != 'hls'
